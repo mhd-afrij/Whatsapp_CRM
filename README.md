@@ -143,7 +143,7 @@ Decisions not fixed by the proposal are tracked in [`docs/OPEN_DECISIONS.md`](do
 | Environment template | Implemented |
 | Jest, Supertest and React Testing Library | Implemented; passing locally |
 | Playwright | Implemented; passing locally in Chromium |
-| GitHub Actions | Implemented; remote run not verified |
+| GitHub Actions | Implemented; CI passing on `develop` |
 | Supabase database and storage | Requires external credentials |
 | Authentication and RBAC | Not implemented |
 | WhatsApp/Baileys integration | Not implemented; requires a test account and approval of session encryption |
