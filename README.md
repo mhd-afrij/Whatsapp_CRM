@@ -122,7 +122,7 @@ Not implemented yet: authentication, RBAC, rate limiting, audit logging, databas
 
 ## Supabase
 
-Setup instructions and the verification checklist are in [`docs/SUPABASE.md`](docs/SUPABASE.md). The live project is reachable and its publishable key and JWKS endpoint are verified. The secret key is not configured yet, so database and storage access remain unverified.
+Setup instructions and the verification checklist are in [`docs/SUPABASE.md`](docs/SUPABASE.md). The live project, publishable key, JWKS endpoint and secret admin key are verified. The `public` schema is still empty, so no database tables exist yet.
 
 ## Open Decisions
 
@@ -138,7 +138,7 @@ Decisions not fixed by the proposal are tracked in [`docs/OPEN_DECISIONS.md`](do
 | Node.js API starter | Implemented |
 | Health checks | Implemented and tested |
 | Shared validation package | Implemented |
-| Supabase client configuration | Configured; live project verified with publishable key and JWKS; secret key not set |
+| Supabase client configuration | Configured and verified; database schema not created |
 | Socket.IO server attachment | Configured but not verified |
 | Environment template | Implemented |
 | Jest, Supertest and React Testing Library | Implemented; passing locally |

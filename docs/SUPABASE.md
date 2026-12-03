@@ -2,7 +2,7 @@
 
 ## Status
 
-Project `ahnqszkmsdknldfhvtcm` is reachable and its publishable key and JWKS endpoint were verified against the live project on 2026-12-03. The secret key is not configured locally yet, so database access through the admin client is unverified.
+Project `ahnqszkmsdknldfhvtcm` is reachable and its publishable key, JWKS endpoint and secret admin key were verified against the live project on 2026-12-03. The `public` schema has no tables yet.
 
 ## Create the Project
 
@@ -48,9 +48,10 @@ For authenticated user requests, `@supabase/server` uses `SUPABASE_JWKS_URL` to 
 - `GET /auth/v1/health` returns `200` with the publishable key.
 - `GET /auth/v1/.well-known/jwks.json` returns `200` with one signing key.
 - `GET /rest/v1/<table>` returns PostgREST errors, proving the REST API is reachable; the publishable key is accepted.
+- `supabase.auth.admin.listUsers()` returns `200` through `getSupabaseAdminClient()`, proving the secret key and admin client work.
 - The PostgREST OpenAPI root requires a secret key, so it cannot be used as a connectivity check.
 
-Still unverified: admin database queries, schema, storage and RLS.
+Still unverified: schema, storage and RLS. The `public` schema is empty.
 
 ## Storage Plan
 
@@ -71,9 +72,9 @@ RLS must be enabled on every workspace-scoped table before production data is st
 
 - [x] Supabase project created
 - [x] Project URL, publishable key and JWKS URL verified
-- [ ] Secret key added locally
-- [ ] `GET /api/v1/health` reports Supabase as configured with the secret key present
-- [ ] Database connection verified with a real query
-- [ ] Migrations applied
+- [x] Secret key added locally
+- [x] `GET /api/v1/health` reports Supabase as configured with the secret key present
+- [x] Admin client verified with a real API call
+- [ ] Migrations applied (public schema is empty)
 - [ ] Storage bucket created
 - [ ] RLS policies tested with two distinct users
