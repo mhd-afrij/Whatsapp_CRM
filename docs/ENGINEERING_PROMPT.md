@@ -27,7 +27,7 @@ This document captures the implementation rules for the project. The short proje
 - Use secure session handling and encrypt sensitive WhatsApp session material.
 - Make message processing resilient to duplicate events and temporary disconnections.
 - Use asynchronous processing for media and other long-running tasks where appropriate.
-- Never expose service-role credentials or private secrets to the browser.
+- Never expose service-role or secret credentials or private secrets to the browser.
 
 ## Security Rules
 

@@ -20,7 +20,7 @@ docs                        Engineering and architecture documents
 
 ### Browser
 
-The browser only receives values prefixed with `NEXT_PUBLIC_`. The Supabase service-role key, JWT secrets and WhatsApp session encryption key must never enter browser bundles.
+The browser only receives values prefixed with `NEXT_PUBLIC_`. The Supabase secret key, JWT secrets and WhatsApp session encryption key must never enter browser bundles.
 
 ### HTTP API
 
@@ -37,7 +37,7 @@ The readiness response reports configuration state only. It does not prove Supab
 
 ### Supabase
 
-The server uses a lazy service-role client. It throws a safe configuration error when credentials are missing. The client is never created at import time, so tests and local health checks run without external credentials.
+The server uses `@supabase/server`'s lazy admin client, backed by the publishable and secret API keys. It throws a safe configuration error when credentials are missing. The client is never created at import time, so tests and local health checks run without external credentials.
 
 ### Socket.IO
 
@@ -68,7 +68,7 @@ Implemented:
 - Safe CORS configuration.
 - Helmet security headers.
 - JSON body size limit.
-- No service-role client in browser code.
+- No Supabase secret key in browser code.
 - Shared response validation.
 
 Planned:

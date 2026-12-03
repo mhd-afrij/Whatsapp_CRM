@@ -31,7 +31,7 @@ docs                  Engineering, architecture and setup documents
 
 ## Prerequisites
 
-- Node.js 20.9 or newer (LTS recommended)
+- Node.js 24.9 or newer
 - npm
 - Git
 - A Supabase project for hosted database and storage services
@@ -52,13 +52,13 @@ Add the required values to `.env`. Do not commit this file.
 The canonical template is [`.env.example`](.env.example):
 
 - Application: `NODE_ENV`, `APP_NAME`, `WEB_URL`, `API_URL`, `PORT`
-- Supabase: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_DB_URL`
+- Supabase: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `SUPABASE_JWKS_URL`, `SUPABASE_DB_URL`
 - Authentication: `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `JWT_ACCESS_EXPIRES_IN`, `JWT_REFRESH_EXPIRES_IN`
 - WhatsApp: `WHATSAPP_SESSION_ENCRYPTION_KEY`
 - Real-time: `SOCKET_IO_CORS_ORIGIN`
 - Monitoring: `SENTRY_DSN`
 
-Use private server-side values for privileged credentials. Never expose the Supabase service-role key or signing secrets to frontend code.
+Use private server-side values for privileged credentials. Never expose the Supabase secret key or signing secrets to frontend code.
 
 ## Development
 
@@ -122,7 +122,7 @@ Not implemented yet: authentication, RBAC, rate limiting, audit logging, databas
 
 ## Supabase
 
-Setup instructions and the verification checklist are in [`docs/SUPABASE.md`](docs/SUPABASE.md). Supabase is configured in code but has not been connected or verified.
+Setup instructions and the verification checklist are in [`docs/SUPABASE.md`](docs/SUPABASE.md). The live project is reachable and its publishable key and JWKS endpoint are verified. The secret key is not configured yet, so database and storage access remain unverified.
 
 ## Open Decisions
 
@@ -138,7 +138,7 @@ Decisions not fixed by the proposal are tracked in [`docs/OPEN_DECISIONS.md`](do
 | Node.js API starter | Implemented |
 | Health checks | Implemented and tested |
 | Shared validation package | Implemented |
-| Supabase client configuration | Configured but not verified |
+| Supabase client configuration | Configured; live project verified with publishable key and JWKS; secret key not set |
 | Socket.IO server attachment | Configured but not verified |
 | Environment template | Implemented |
 | Jest, Supertest and React Testing Library | Implemented; passing locally |

@@ -20,7 +20,7 @@
     "start": "npm run start -w @whatsapp-crm/server"
   },
   "engines": {
-    "node": ">=20.9.0"
+    "node": ">=24.9.0"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

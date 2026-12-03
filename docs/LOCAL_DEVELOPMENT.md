@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js 20.9 or newer (LTS recommended)
+- Node.js 24.9 or newer
 - npm
 - Git
 - Supabase project only when testing database or storage work

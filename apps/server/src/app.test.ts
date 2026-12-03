@@ -27,7 +27,7 @@ describe("health endpoints", () => {
       body.checks.supabase,
     );
     expect(body.checks.socketIo).toBe("not_configured");
-    expect(JSON.stringify(body)).not.toMatch(/service_role/i);
+    expect(JSON.stringify(body)).not.toMatch(/sb_(secret|publishable)_/i);
   });
 
   it("returns a JSON 404 for unknown routes", async () => {
