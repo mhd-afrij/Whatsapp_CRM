@@ -1,0 +1,28 @@
+{
+  "name": "whatsapp-crm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WhatsApp CRM and team collaboration platform",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run build:shared && concurrently -n web,server -c cyan,magenta \"npm run dev:web\" \"npm run dev:server\"",
+    "dev:web": "npm run dev -w @whatsapp-crm/web",
+    "dev:server": "npm run dev -w @whatsapp-crm/server",
+    "build": "npm run build:shared && npm run build -w @whatsapp-crm/server && npm run build -w @whatsapp-crm/web",
+    "build:shared": "npm run build -w @whatsapp-crm/shared",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run build:shared && npm run typecheck --workspaces --if-present",
+    "test": "npm run build:shared && npm run test --workspaces --if-present",
+    "test:e2e": "npm run test:e2e -w @whatsapp-crm/web",
+    "start": "npm run start -w @whatsapp-crm/server"
+  },
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}
