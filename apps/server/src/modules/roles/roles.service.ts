@@ -1,0 +1,92 @@
+import { repositories } from "../../data";
+import type { RoleRecord } from "../../data/types";
+import { AppError } from "../auth/errors";
+import { isPermission } from "../auth/permissions";
+
+function slugify(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+function validatePermissions(permissions: string[]): void {
+  const invalid = permissions.filter((permission) => !isPermission(permission));
+  if (invalid.length > 0) {
+    throw new AppError(
+      400,
+      "invalid_permission",
+      `Unknown permission: ${invalid.join(", ")}`,
+    );
+  }
+}
+
+function assertCanGrant(actorPermissions: string[], permissions: string[]): void {
+  if (!permissions.every((permission) => actorPermissions.includes(permission))) {
+    throw new AppError(
+      403,
+      "cannot_grant_permission",
+      "You cannot grant a permission you do not hold",
+    );
+  }
+}
+
+export async function listRoles(): Promise<RoleRecord[]> {
+  return repositories.roles.list();
+}
+
+export async function createRole(
+  actorPermissions: string[],
+  input: { name: string; permissions: string[] },
+  now = new Date(),
+): Promise<RoleRecord> {
+  validatePermissions(input.permissions);
+  assertCanGrant(actorPermissions, input.permissions);
+
+  const slug = slugify(input.name);
+  if (!slug) {
+    throw new AppError(400, "invalid_role_name", "Role name is invalid");
+  }
+  if (await repositories.roles.findBySlug(slug)) {
+    throw new AppError(409, "role_exists", "A role with that name already exists");
+  }
+
+  return repositories.roles.create({
+    name: input.name.trim(),
+    slug,
+    isSystem: false,
+    permissions: input.permissions,
+    now,
+  });
+}
+
+export async function updateRole(
+  actorPermissions: string[],
+  roleId: string,
+  patch: { name?: string; permissions?: string[] },
+): Promise<RoleRecord> {
+  const role = await repositories.roles.findById(roleId);
+  if (!role) {
+    throw new AppError(404, "role_not_found", "Role not found");
+  }
+  if (role.isSystem) {
+    throw new AppError(403, "system_role_immutable", "System roles cannot be edited");
+  }
+
+  if (patch.permissions) {
+    validatePermissions(patch.permissions);
+    assertCanGrant(actorPermissions, patch.permissions);
+  }
+
+  const updated = await repositories.roles.update(roleId, {
+    ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+    ...(patch.permissions !== undefined
+      ? { permissions: patch.permissions }
+      : {}),
+  });
+  if (!updated) {
+    throw new AppError(404, "role_not_found", "Role not found");
+  }
+  return updated;
+}

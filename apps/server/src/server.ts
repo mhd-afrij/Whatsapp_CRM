@@ -2,22 +2,29 @@ import { createServer } from "node:http";
 
 import { createApp } from "./app";
 import { env } from "./config/env";
+import { initializeAuth } from "./modules/auth/auth.service";
 import { createSocketServer } from "./realtime/socket";
 
-const app = createApp();
-const httpServer = createServer(app);
+async function main(): Promise<void> {
+  await initializeAuth();
 
-createSocketServer(httpServer);
+  const app = createApp();
+  const httpServer = createServer(app);
 
-httpServer.listen(env.PORT, () => {
-  console.log(`API listening on http://localhost:${env.PORT}`);
-});
+  createSocketServer(httpServer);
 
-function shutdown(): void {
-  httpServer.close(() => {
-    process.exit(0);
+  httpServer.listen(env.PORT, () => {
+    console.log(`API listening on http://localhost:${env.PORT}`);
   });
+
+  function shutdown(): void {
+    httpServer.close(() => {
+      process.exit(0);
+    });
+  }
+
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
 }
 
-process.on("SIGTERM", shutdown);
-process.on("SIGINT", shutdown);
+void main();
