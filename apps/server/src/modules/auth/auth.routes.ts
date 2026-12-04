@@ -1,123 +1,76 @@
-import { Router, type Response } from "express";
-import { rateLimit } from "express-rate-limit";
-import { z } from "zod";
+import { Router, type Request, type Response } from "express";
+import { loginRequestSchema } from "@whatsapp-crm/shared";
 
-import { env } from "../../config/env";
-import { AppError } from "./errors";
-import { requireAuth } from "./auth.middleware";
 import {
-  acceptInvitation,
-  login,
-  logout,
-  refresh,
-  refreshTokenTtlMs,
-  requestPasswordReset,
-  resetPassword,
-  toPublicUser,
+  authenticateUser,
+  signSessionToken,
+  verifySessionToken,
 } from "./auth.service";
 
-const REFRESH_COOKIE = "refresh_token";
-const REFRESH_COOKIE_PATH = "/api/v1/auth";
+export const authRouter = Router();
 
-function setRefreshCookie(response: Response, token: string): void {
-  response.cookie(REFRESH_COOKIE, token, {
+function extractToken(request: Request): string | null {
+  const authHeader = request.headers.authorization;
+  if (authHeader?.startsWith("Bearer ")) {
+    return authHeader.slice(7).trim();
+  }
+  const cookieHeader = request.headers.cookie;
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === "crm_session") {
+      return decodeURIComponent(rest.join("="));
+    }
+  }
+  return null;
+}
+
+authRouter.post("/login", async (request: Request, response: Response) => {
+  const parsed = loginRequestSchema.safeParse(request.body);
+  if (!parsed.success) {
+    response.status(400).json({ error: "Invalid email or password format" });
+    return;
+  }
+
+  const user = await authenticateUser(
+    parsed.data.email,
+    parsed.data.password,
+  );
+  if (!user) {
+    response.status(401).json({ error: "Invalid work email or password" });
+    return;
+  }
+
+  const token = signSessionToken(user);
+  const maxAgeMs = parsed.data.rememberDevice
+    ? 1000 * 60 * 60 * 24 * 30
+    : 1000 * 60 * 60 * 24 * 7;
+
+  response.cookie("crm_session", token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: env.NODE_ENV === "production",
-    path: REFRESH_COOKIE_PATH,
-    maxAge: refreshTokenTtlMs(),
+    path: "/",
+    maxAge: maxAgeMs,
   });
-}
 
-function readRefreshToken(request: {
-  cookies?: Record<string, unknown>;
-  body?: unknown;
-}): string {
-  const body = request.body as { refreshToken?: unknown } | undefined;
-  const fromBody =
-    typeof body?.refreshToken === "string" ? body.refreshToken : undefined;
-  const fromCookie =
-    typeof request.cookies?.[REFRESH_COOKIE] === "string"
-      ? (request.cookies[REFRESH_COOKIE] as string)
-      : undefined;
-  const token = fromBody ?? fromCookie;
+  response.status(200).json({ user, token });
+});
+
+authRouter.post("/logout", (_request: Request, response: Response) => {
+  response.clearCookie("crm_session", { path: "/" });
+  response.status(200).json({ ok: true });
+});
+
+authRouter.get("/me", (request: Request, response: Response) => {
+  const token = extractToken(request);
   if (!token) {
-    throw new AppError(401, "invalid_refresh_token", "Refresh token required");
+    response.status(401).json({ error: "Not authenticated" });
+    return;
   }
-  return token;
-}
-
-const emailSchema = z.string().trim().email();
-const tokenSchema = z.string().trim().min(1);
-
-export function createAuthRouter(options: { loginRateLimitMax: number }): Router {
-  const router = Router();
-
-  const loginLimiter = rateLimit({
-    windowMs: 60 * 1000,
-    limit: options.loginRateLimitMax,
-    standardHeaders: "draft-7",
-    legacyHeaders: false,
-    message: { error: "Too many login attempts", code: "rate_limited" },
-  });
-
-  router.post("/login", loginLimiter, async (request, response) => {
-    const body = z
-      .object({ email: emailSchema, password: z.string().min(1) })
-      .parse(request.body);
-    const session = await login(body.email, body.password);
-    setRefreshCookie(response, session.refreshToken);
-    response.json(session);
-  });
-
-  router.post("/refresh", async (request, response) => {
-    const session = await refresh(readRefreshToken(request));
-    setRefreshCookie(response, session.refreshToken);
-    response.json(session);
-  });
-
-  router.post("/logout", async (request, response) => {
-    const token = readRefreshToken(request);
-    await logout(token);
-    response.clearCookie(REFRESH_COOKIE, { path: REFRESH_COOKIE_PATH });
-    response.status(204).end();
-  });
-
-  router.post("/password-reset/request", async (request, response) => {
-    const body = z.object({ email: emailSchema }).parse(request.body);
-    await requestPasswordReset(body.email);
-    response.status(204).end();
-  });
-
-  router.post("/password-reset/confirm", async (request, response) => {
-    const body = z
-      .object({ token: tokenSchema, password: z.string().min(1) })
-      .parse(request.body);
-    await resetPassword(body.token, body.password);
-    response.status(204).end();
-  });
-
-  router.post("/invitations/accept", async (request, response) => {
-    const body = z
-      .object({
-        token: tokenSchema,
-        name: z.string().trim().min(1).max(120),
-        password: z.string().min(1),
-      })
-      .parse(request.body);
-    const session = await acceptInvitation(
-      body.token,
-      body.name,
-      body.password,
-    );
-    setRefreshCookie(response, session.refreshToken);
-    response.status(201).json(session);
-  });
-
-  router.get("/me", requireAuth, (request, response) => {
-    const auth = request.auth!;
-    response.json({ user: toPublicUser(auth.user, auth.role) });
-  });
-
-  return router;
-}
+  const user = verifySessionToken(token);
+  if (!user) {
+    response.status(401).json({ error: "Session expired" });
+    return;
+  }
+  response.status(200).json({ user });
+});
