@@ -9,20 +9,15 @@ import helmet from "helmet";
 import { ZodError } from "zod";
 
 import { env } from "./config/env";
+import { AppError } from "./modules/auth/errors";
 import { authRouter } from "./modules/auth/auth.routes";
 import { crmRouter } from "./modules/crm/crm.routes";
 import {
   healthRouter,
   livenessRouter,
 } from "./modules/health/health.routes";
-import { createRolesRouter } from "./modules/roles/roles.routes";
-import { createUsersRouter } from "./modules/users/users.routes";
 
-export interface AppOptions {
-  loginRateLimitMax?: number;
-}
-
-export function createApp(options: AppOptions = {}) {
+export function createApp() {
   const app = express();
 
   app.disable("x-powered-by");
