@@ -44,6 +44,12 @@ const envSchema = z.object({
   JWT_REFRESH_SECRET: optionalSecret,
   JWT_ACCESS_EXPIRES_IN: z.string().trim().min(1).default("15m"),
   JWT_REFRESH_EXPIRES_IN: z.string().trim().min(1).default("7d"),
+  SESSION_IDLE_TIMEOUT_MINUTES: z.coerce.number().int().positive().default(45),
+  LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
+  MAIL_DRIVER: z.enum(["console", "disabled"]).default("disabled"),
+  MAIL_FROM: z.string().trim().min(3).default("no-reply@whatsapp-crm.local"),
+  BOOTSTRAP_OWNER_EMAIL: optionalString,
+  BOOTSTRAP_OWNER_PASSWORD: optionalSecret,
   WHATSAPP_SESSION_ENCRYPTION_KEY: optionalSecret,
   SOCKET_IO_CORS_ORIGIN: z
     .string()

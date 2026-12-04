@@ -1,0 +1,6 @@
+process.env.NODE_ENV = "test";
+process.env.JWT_ACCESS_SECRET ??= "test-access-secret-not-for-production-use-0001";
+process.env.JWT_REFRESH_SECRET ??= "test-refresh-secret-not-for-production-use-0001";
+process.env.LOGIN_RATE_LIMIT_MAX = "1000";
+process.env.MAIL_DRIVER = "console";
+process.env.SESSION_IDLE_TIMEOUT_MINUTES = "45";
