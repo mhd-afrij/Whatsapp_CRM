@@ -1,0 +1,650 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { CrmConversation, ThreadMessage } from "@whatsapp-crm/shared";
+import {
+  ArrowLeft,
+  CheckCheck,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Lock,
+  Mail,
+  MapPin,
+  Paperclip,
+  Pencil,
+  Phone,
+  Play,
+  Plus,
+  Send,
+  Smile,
+  UserCheck,
+} from "lucide-react";
+import { AppShell } from "@/components/crm/AppShell";
+import { apiRequest } from "@/lib/api";
+import { cn } from "@/lib/utils";
+
+type FilterTab =
+  | "All (24)"
+  | "My (8)"
+  | "Unassigned"
+  | "Open"
+  | "Pending"
+  | "Closed";
+
+const FILTER_TABS: FilterTab[] = [
+  "All (24)",
+  "My (8)",
+  "Unassigned",
+  "Open",
+  "Pending",
+  "Closed",
+];
+
+export default function SharedInboxPage() {
+  const [activeFilter, setActiveFilter] = useState<FilterTab>("All (24)");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [conversations, setConversations] = useState<CrmConversation[]>([]);
+  const [selectedId, setSelectedId] = useState<string>("");
+  const [draft, setDraft] = useState("");
+  const [isPrivateNoteMode, setIsPrivateNoteMode] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [mobileShowThread, setMobileShowThread] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ items: CrmConversation[] }>("/api/v1/conversations")
+      .then((res) => {
+        if (!active) return;
+        setConversations(res.items);
+        if (res.items.length > 0) {
+          setSelectedId((prev) => prev || res.items[0].id);
+        }
+      })
+      .catch(() => {
+        // Keep empty state if API unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const visibleConversations = conversations.filter((conv) => {
+    const matchesTab =
+      activeFilter === "All (24)" ||
+      (activeFilter === "My (8)" && conv.assignedTo !== "Unassigned") ||
+      (activeFilter === "Unassigned" && conv.assignedTo === "Unassigned") ||
+      conv.inboxStatus === activeFilter;
+
+    const q = searchQuery.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      conv.name.toLowerCase().includes(q) ||
+      conv.lastMessage.toLowerCase().includes(q) ||
+      conv.tags.some((t) => t.toLowerCase().includes(q));
+    return matchesTab && matchesSearch;
+  });
+
+  const activeConv =
+    conversations.find((c) => c.id === selectedId) ?? conversations[0];
+
+  async function handleSend() {
+    if (!activeConv) return;
+    const trimmed = draft.trim();
+    if (!trimmed || sending) return;
+
+    setSending(true);
+    try {
+      const kind = isPrivateNoteMode ? "note" : "outgoing";
+      const res = await apiRequest<{ item: ThreadMessage }>(
+        `/api/v1/conversations/${activeConv.id}/messages`,
+        {
+          method: "POST",
+          body: JSON.stringify({ kind, text: trimmed }),
+        },
+      );
+
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === activeConv.id
+            ? {
+                ...c,
+                messages: [...c.messages, res.item],
+                lastMessage: kind === "outgoing" ? trimmed : c.lastMessage,
+                time: kind === "outgoing" ? "Just now" : c.time,
+              }
+            : c,
+        ),
+      );
+      setDraft("");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function handleClaim() {
+    if (!activeConv) return;
+    const res = await apiRequest<{ item: CrmConversation }>(
+      `/api/v1/conversations/${activeConv.id}/claim`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ agentName: "Alex Rivera" }),
+      },
+    );
+    setConversations((prev) =>
+      prev.map((c) => (c.id === activeConv.id ? res.item : c)),
+    );
+  }
+
+  return (
+    <AppShell
+      fullBleed
+      searchPlaceholder="Search conversations, tags, or contacts..."
+      searchValue={searchQuery}
+      onSearchChange={setSearchQuery}
+    >
+      <div className="flex-1 flex h-[calc(100dvh-4rem)] overflow-hidden w-full min-w-0">
+        {/* Column 1: Inbox Navigation & Conversation List */}
+        <section
+          className={cn(
+            "w-full md:w-80 border-e border-border flex flex-col bg-surface shrink-0",
+            mobileShowThread ? "hidden md:flex" : "flex",
+          )}
+        >
+          <div className="p-4 border-b border-border">
+            <div className="flex space-x-1 overflow-x-auto pb-1 text-[12px] leading-4 font-medium">
+              {FILTER_TABS.map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setActiveFilter(tab)}
+                  className={cn(
+                    "px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors",
+                    activeFilter === tab
+                      ? "bg-primary text-on-primary"
+                      : "bg-surface-container hover:bg-surface-variant text-on-surface",
+                  )}
+                >
+                  {tab}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto divide-y divide-border">
+            {visibleConversations.map((conv) => {
+              const isSelected = activeConv && conv.id === activeConv.id;
+              return (
+                <button
+                  key={conv.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedId(conv.id);
+                    setMobileShowThread(true);
+                  }}
+                  className={cn(
+                    "w-full text-start p-3 cursor-pointer transition-colors",
+                    isSelected
+                      ? "bg-surface-container-low"
+                      : "hover:bg-surface-container-low",
+                  )}
+                >
+                  <div className="flex items-start space-x-3">
+                    <div className="relative shrink-0">
+                      <div className="w-10 h-10 rounded-full bg-secondary-container text-on-secondary-container font-bold text-xs flex items-center justify-center">
+                        {conv.initials}
+                      </div>
+                      <span
+                        className={cn(
+                          "absolute bottom-0 end-0 w-3 h-3 border-2 border-surface rounded-full",
+                          conv.status === "online" && "bg-success",
+                          conv.status === "away" && "bg-warning",
+                          conv.status === "offline" && "bg-surface-variant",
+                        )}
+                      />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between mb-0.5">
+                        <h4
+                          className={cn(
+                            "text-[14px] leading-5 text-on-surface truncate",
+                            isSelected || conv.unread > 0
+                              ? "font-semibold"
+                              : "font-medium",
+                          )}
+                        >
+                          {conv.name}
+                        </h4>
+                        <span className="text-[12px] leading-4 text-secondary-text">
+                          {conv.time}
+                        </span>
+                      </div>
+                      <p className="text-[13px] leading-[18px] text-on-surface-variant truncate mb-2">
+                        {conv.lastMessage}
+                      </p>
+                      <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap gap-1">
+                          {conv.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className={cn(
+                                "px-2 py-0.5 text-[12px] leading-4 rounded font-medium",
+                                tag === "Support"
+                                  ? "bg-error-container text-on-error-container"
+                                  : tag === "Sales"
+                                    ? "bg-surface-container-high text-on-surface-variant"
+                                    : "bg-secondary-container text-on-secondary-container",
+                              )}
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                        {conv.unread > 0 && (
+                          <span className="w-5 h-5 bg-primary text-on-primary rounded-full flex items-center justify-center text-[12px] font-bold">
+                            {conv.unread}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Column 2: Center Chat Thread */}
+        {activeConv ? (
+          <section
+            className={cn(
+              "flex-1 flex flex-col bg-background relative min-w-0",
+              mobileShowThread ? "flex" : "hidden md:flex",
+            )}
+          >
+            <div className="px-4 sm:px-6 py-3 bg-surface border-b border-border flex items-center justify-between gap-3">
+              <div className="flex items-center space-x-3 min-w-0">
+                <button
+                  type="button"
+                  aria-label="Back to conversations"
+                  onClick={() => setMobileShowThread(false)}
+                  className="md:hidden p-1.5 rounded-lg hover:bg-surface-container text-on-surface-variant shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <div className="w-10 h-10 rounded-full bg-primary/15 text-primary font-bold text-xs flex items-center justify-center shrink-0">
+                  {activeConv.initials}
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center space-x-2">
+                    <h3 className="text-[16px] leading-6 font-semibold text-on-surface truncate">
+                      {activeConv.name}
+                    </h3>
+                    <span className="px-2 py-0.5 text-[12px] leading-4 bg-success/10 text-success rounded-full font-medium">
+                      {activeConv.status === "online" ? "Online" : "Active"}
+                    </span>
+                  </div>
+                  <p className="text-[13px] leading-[18px] text-secondary-text truncate">
+                    {activeConv.phone} • {activeConv.company}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center space-x-3 shrink-0">
+                <div className="hidden sm:flex items-center space-x-2 bg-surface-container-low px-3 py-1.5 rounded-lg border border-border">
+                  <span className="text-[13px] text-on-surface-variant">
+                    Assigned to:
+                  </span>
+                  <span className="text-[13px] font-semibold text-on-surface">
+                    {activeConv.assignedTo}
+                  </span>
+                  <ChevronDown className="w-4 h-4 text-on-surface-variant" />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleClaim}
+                  className="bg-surface border border-border hover:bg-surface-container text-on-surface px-3 py-1.5 rounded-lg text-[14px] font-medium flex items-center space-x-1.5"
+                >
+                  <UserCheck className="w-4 h-4" />
+                  <span>Claim</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              <div className="flex justify-center my-2">
+                <span className="px-3 py-1 bg-surface-container text-on-surface-variant text-[12px] font-medium rounded-full">
+                  Today, October 18
+                </span>
+              </div>
+
+              {activeConv.messages.map((msg, index) => {
+                if (msg.kind === "note") {
+                  return (
+                    <div
+                      key={msg.id}
+                      className="mx-auto my-4 w-full max-w-2xl bg-[#FFFBEB] border border-[#FDE68A] p-4 rounded-xl shadow-sm"
+                    >
+                      <div className="flex items-center justify-between mb-1.5">
+                        <div className="flex items-center space-x-2">
+                          <Lock className="w-4 h-4 text-warning" />
+                          <span className="text-[12px] font-bold text-warning uppercase tracking-wider">
+                            Private Note
+                          </span>
+                        </div>
+                        <span className="text-[12px] text-secondary-text">
+                          {msg.author} • {msg.time}
+                        </span>
+                      </div>
+                      <p className="text-[13px] leading-[18px] text-on-surface">
+                        {msg.text}
+                      </p>
+                    </div>
+                  );
+                }
+
+                if (msg.kind === "voice") {
+                  return (
+                    <div
+                      key={msg.id}
+                      className="flex items-end space-x-2 max-w-xl"
+                    >
+                      <div className="w-8 h-8 rounded-full bg-secondary-container text-on-secondary-container font-bold text-[11px] flex items-center justify-center mb-1 shrink-0">
+                        {activeConv.initials}
+                      </div>
+                      <div className="bg-surface border border-border p-3.5 rounded-xl rounded-bl-sm shadow-sm space-y-2 w-80">
+                        <div className="flex items-center space-x-3">
+                          <button
+                            type="button"
+                            aria-label="Play voice note"
+                            className="w-10 h-10 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0"
+                          >
+                            <Play className="w-4 h-4 fill-current" />
+                          </button>
+                          <div className="flex-1">
+                            <div className="h-1 bg-surface-container-high rounded-full overflow-hidden">
+                              <div className="w-1/3 h-full bg-primary" />
+                            </div>
+                            <div className="flex justify-between text-[12px] text-secondary-text mt-1">
+                              <span>Voice Note</span>
+                              <span>{msg.duration}</span>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-end text-[12px] text-secondary-text">
+                          <span>{msg.time}</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (msg.kind === "outgoing") {
+                  return (
+                    <div key={msg.id} className="space-y-4">
+                      {index === 3 && (
+                        <div className="flex items-center my-4">
+                          <div className="flex-1 border-t border-error/40" />
+                          <span className="px-3 py-1 bg-error-container text-on-error-container text-[12px] rounded-full mx-4 font-medium">
+                            New Messages
+                          </span>
+                          <div className="flex-1 border-t border-error/40" />
+                        </div>
+                      )}
+                      <div className="flex items-end justify-end space-x-2 max-w-xl ms-auto">
+                        <div className="bg-primary text-on-primary p-3.5 rounded-xl rounded-br-sm shadow-sm space-y-1">
+                          <p className="text-[14px] leading-5">{msg.text}</p>
+                          <div className="flex items-center justify-end space-x-1 text-[12px] text-primary-fixed-dim pt-1">
+                            <span>{msg.time}</span>
+                            <CheckCheck className="w-4 h-4" />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={msg.id}
+                    className="flex items-end space-x-2 max-w-xl"
+                  >
+                    <div className="w-8 h-8 rounded-full bg-secondary-container text-on-secondary-container font-bold text-[11px] flex items-center justify-center mb-1 shrink-0">
+                      {activeConv.initials}
+                    </div>
+                    <div className="bg-surface border border-border p-3.5 rounded-xl rounded-bl-sm shadow-sm space-y-1">
+                      <p className="text-[14px] leading-5 text-on-surface">
+                        {msg.text}
+                      </p>
+                      <div className="flex items-center justify-end text-[12px] text-secondary-text pt-1">
+                        <span>{msg.time}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              <div className="flex items-center space-x-2 text-secondary-text text-[13px] italic ps-10">
+                <div className="flex space-x-1 py-1">
+                  <div className="w-2 h-2 bg-secondary-text rounded-full animate-bounce" />
+                  <div className="w-2 h-2 bg-secondary-text rounded-full animate-bounce delay-100" />
+                  <div className="w-2 h-2 bg-secondary-text rounded-full animate-bounce delay-200" />
+                </div>
+                <span>{activeConv.name.split(" ")[0]} is typing...</span>
+              </div>
+            </div>
+
+            <div className="p-4 bg-surface border-t border-border">
+              <div
+                className={cn(
+                  "flex items-center space-x-2 border rounded-xl p-2 transition-colors",
+                  isPrivateNoteMode
+                    ? "bg-[#FFFBEB] border-[#FDE68A]"
+                    : "bg-surface-container-low border-border",
+                )}
+              >
+                <button
+                  type="button"
+                  className="p-2 text-on-surface-variant hover:text-on-surface rounded-lg hover:bg-surface transition-colors"
+                  title="Attach file"
+                >
+                  <Paperclip className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  className="p-2 text-on-surface-variant hover:text-on-surface rounded-lg hover:bg-surface transition-colors"
+                  title="Insert Emoji"
+                >
+                  <Smile className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsPrivateNoteMode((v) => !v)}
+                  className={cn(
+                    "p-2 rounded-lg transition-colors",
+                    isPrivateNoteMode
+                      ? "bg-warning/20 text-warning"
+                      : "text-on-surface-variant hover:text-on-surface hover:bg-surface",
+                  )}
+                  title="Toggle Private Note Mode"
+                >
+                  <Lock className="w-4 h-4" />
+                </button>
+                <input
+                  type="text"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleSend();
+                    }
+                  }}
+                  placeholder={
+                    isPrivateNoteMode
+                      ? "Write an internal private note..."
+                      : "Type a WhatsApp message or private note..."
+                  }
+                  className="flex-1 bg-transparent border-none focus:outline-none text-[14px] text-on-surface px-2"
+                />
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => void handleSend()}
+                  className={cn(
+                    "p-2.5 rounded-lg flex items-center justify-center transition-all duration-200 disabled:opacity-60",
+                    isPrivateNoteMode
+                      ? "bg-warning text-white hover:opacity-90"
+                      : "bg-primary hover:bg-primary-hover text-on-primary",
+                  )}
+                  title="Send Message"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : (
+          <div className="flex-1 flex items-center justify-center text-secondary-text text-[14px]">
+            Loading conversations...
+          </div>
+        )}
+
+        {/* Column 3: Right Customer Context */}
+        {activeConv && (
+          <section className="hidden xl:flex w-80 border-s border-border bg-surface flex-col overflow-y-auto shrink-0">
+            <div className="p-6 border-b border-border text-center">
+              <div className="w-20 h-20 rounded-full bg-primary/15 text-primary font-bold text-xl flex items-center justify-center mx-auto mb-3 border-2 border-primary-container">
+                {activeConv.initials}
+              </div>
+              <h3 className="text-[20px] leading-7 font-semibold text-on-surface">
+                {activeConv.name}
+              </h3>
+              <p className="text-[13px] leading-[18px] text-secondary-text">
+                {activeConv.role}
+              </p>
+              <div className="flex justify-center space-x-2 mt-4">
+                <button
+                  type="button"
+                  className="bg-primary hover:bg-primary-hover text-on-primary px-3 py-1.5 rounded-lg text-[14px] font-medium flex items-center space-x-1.5"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Edit Profile</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 border-b border-border space-y-3">
+              <h4 className="text-[16px] leading-6 font-semibold text-on-surface">
+                Contact Information
+              </h4>
+              <div className="space-y-2 text-[13px] leading-[18px]">
+                <div className="flex items-center space-x-3 text-on-surface-variant">
+                  <Phone className="w-4 h-4 shrink-0" />
+                  <span>{activeConv.phone}</span>
+                </div>
+                <div className="flex items-center space-x-3 text-on-surface-variant">
+                  <Mail className="w-4 h-4 shrink-0" />
+                  <span>{activeConv.email}</span>
+                </div>
+                <div className="flex items-center space-x-3 text-on-surface-variant">
+                  <MapPin className="w-4 h-4 shrink-0" />
+                  <span>{activeConv.location}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 border-b border-border space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-[16px] leading-6 font-semibold text-on-surface">
+                  Tags
+                </h4>
+                <button
+                  type="button"
+                  className="text-primary hover:text-primary-hover text-[13px] font-medium flex items-center space-x-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Tag</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {activeConv.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="px-2.5 py-1 bg-secondary-container text-on-secondary-container rounded-lg text-[12px] font-medium"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-4 border-b border-border space-y-3">
+              <h4 className="text-[16px] leading-6 font-semibold text-on-surface">
+                Lead Summary
+              </h4>
+              <div className="bg-surface-container-low p-3 rounded-lg text-[13px] text-on-surface space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-secondary-text">Deal Size:</span>
+                  <span className="font-semibold text-success">
+                    {activeConv.dealSize}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-secondary-text">Probability:</span>
+                  <span className="font-semibold">
+                    {activeConv.probability}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-secondary-text">Stage:</span>
+                  <span className="font-semibold text-primary">
+                    {activeConv.stage}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-[16px] leading-6 font-semibold text-on-surface">
+                  Follow-up Tasks
+                </h4>
+                <button
+                  type="button"
+                  className="text-primary hover:text-primary-hover text-[13px] font-medium flex items-center space-x-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Create Task</span>
+                </button>
+              </div>
+              <div className="space-y-2">
+                <div className="p-3 bg-surface-container-low border border-border rounded-lg space-y-1">
+                  <div className="flex items-start justify-between">
+                    <span className="text-[13px] font-medium line-through text-secondary-text">
+                      Send SLA contract document
+                    </span>
+                    <CheckCircle2 className="w-4 h-4 text-success shrink-0" />
+                  </div>
+                  <p className="text-[12px] text-secondary-text">
+                    Completed Oct 17 by Alex Rivera
+                  </p>
+                </div>
+                <div className="p-3 bg-surface-container-low border border-border rounded-lg space-y-1">
+                  <div className="flex items-start justify-between">
+                    <span className="text-[13px] font-medium text-on-surface">
+                      Product walkthrough meeting
+                    </span>
+                    <Clock className="w-4 h-4 text-warning shrink-0" />
+                  </div>
+                  <p className="text-[12px] text-secondary-text">
+                    Due Tomorrow, 2:00 PM
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+      </div>
+    </AppShell>
+  );
+}
