@@ -2,7 +2,7 @@
 
 ## Status
 
-Project `ahnqszkmsdknldfhvtcm` is reachable and its publishable key, JWKS endpoint and secret admin key were verified against the live project on 2026-12-03. The `public` schema has no tables yet.
+Project `ahnqszkmsdknldfhvtcm` is reachable and its publishable key, JWKS endpoint and secret admin key were verified against the live project on 2026-12-03. The CRM schema from `supabase/migrations/001_crm_schema.sql` was applied on 2026-12-04 through the project's IPv4 pooler (`aws-1-ap-northeast-1.pooler.supabase.com`): all nine `crm_*` tables exist, RLS is enabled on each, and the service role has explicit read/write grants. Seeded demo rows are present.
 
 ## Create the Project
 
@@ -33,6 +33,8 @@ SUPABASE_DB_URL=
 
 Never commit `.env`. Never expose `SUPABASE_SECRET_KEY` in frontend code, browser bundles, logs or error responses.
 
+If a network has no IPv6 route, use the dashboard's pooler string (Project Settings → Database → Connection string → Session pooler) instead of the direct `db.<project-ref>.supabase.co` host, which resolves to IPv6 only. The username becomes `postgres.<project-ref>`.
+
 ## Server Client
 
 The backend depends on `@supabase/server` and `@supabase/supabase-js`.
@@ -51,7 +53,7 @@ For authenticated user requests, `@supabase/server` uses `SUPABASE_JWKS_URL` to 
 - `supabase.auth.admin.listUsers()` returns `200` through `getSupabaseAdminClient()`, proving the secret key and admin client work.
 - The PostgREST OpenAPI root requires a secret key, so it cannot be used as a connectivity check.
 
-Still unverified: schema, storage and RLS. The `public` schema is empty.
+Still unverified: storage, RLS policies for user-scoped clients, and generated TypeScript types.
 
 ## Storage Plan
 
@@ -64,7 +66,16 @@ Not implemented: bucket creation, storage policies, upload flow and signed URL e
 
 ## Database Plan
 
-Not implemented: schema, migrations, row-level security policies, seed data and generated TypeScript types.
+The schema lives in `supabase/migrations/001_crm_schema.sql`. It creates `crm_users`, `crm_contacts`, `crm_conversations`, `crm_messages`, `crm_leads`, `crm_tasks`, `crm_tags`, `crm_segments` and `crm_audit_logs`, and enables RLS on each table.
+
+Apply it with one of:
+
+- Supabase dashboard → SQL Editor → paste the migration file contents.
+- With `SUPABASE_DB_URL` set: run the file through `psql` or any Postgres client.
+
+Until the tables exist, the API detects the missing tables once and serves the seeded in-memory store, so the UI keeps working without persistence.
+
+Seeding Supabase rows and generated TypeScript types are still not implemented.
 
 RLS must be enabled on every workspace-scoped table before production data is stored.
 
@@ -75,6 +86,6 @@ RLS must be enabled on every workspace-scoped table before production data is st
 - [x] Secret key added locally
 - [x] `GET /api/v1/health` reports Supabase as configured with the secret key present
 - [x] Admin client verified with a real API call
-- [ ] Migrations applied (public schema is empty)
+- [x] Migrations applied (nine `crm_*` tables, RLS enabled, service-role grants)
 - [ ] Storage bucket created
 - [ ] RLS policies tested with two distinct users

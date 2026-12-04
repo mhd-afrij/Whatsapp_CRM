@@ -7,6 +7,8 @@ import express, {
 import helmet from "helmet";
 
 import { env } from "./config/env";
+import { authRouter } from "./modules/auth/auth.routes";
+import { crmRouter } from "./modules/crm/crm.routes";
 import {
   healthRouter,
   livenessRouter,
@@ -28,6 +30,8 @@ export function createApp() {
 
   app.use("/health", livenessRouter);
   app.use("/api/v1/health", healthRouter);
+  app.use("/api/v1/auth", authRouter);
+  app.use("/api/v1", crmRouter);
 
   app.use((_request: Request, response: Response) => {
     response.status(404).json({ error: "Not found" });
