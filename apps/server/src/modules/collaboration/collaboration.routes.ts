@@ -2,8 +2,10 @@ import { Router, type Request, type Response } from "express";
 import { collaborationService, type TaskStatus } from "./collaboration.service";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
 import { getErrorDetails } from "../auth/errors";
+import { apiRateLimiter } from "../../middleware/rate-limit";
 
 const collaborationRouter = Router();
+collaborationRouter.use(apiRateLimiter);
 
 // POST /api/v1/notes - create note
 collaborationRouter.post(

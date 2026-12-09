@@ -3,8 +3,10 @@ import { crmService } from "./crm.service";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
 import { getErrorDetails } from "../auth/errors";
 import { z } from "zod";
+import { apiRateLimiter } from "../../middleware/rate-limit";
 
 const crmRouter = Router();
+crmRouter.use(apiRateLimiter);
 
 // POST /api/v1/customers - create customer from contact
 crmRouter.post(

@@ -1,8 +1,10 @@
 import { Router, type Request, type Response } from "express";
 import { searchService, type SearchType } from "./search.service";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
+import { apiRateLimiter } from "../../middleware/rate-limit";
 
 const searchRouter = Router();
+searchRouter.use(apiRateLimiter);
 
 // GET /api/v1/search - global search
 searchRouter.get(
