@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { collaborationService, type TaskStatus } from "./collaboration.service";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
+import { getErrorDetails } from "../auth/errors";
 
 const collaborationRouter = Router();
 
@@ -11,7 +12,7 @@ collaborationRouter.post(
   requirePermission("collab.notes.manage"),
   async (request: Request, response: Response) => {
     const { entityType, entityId, body } = request.body;
-    const userId = (request as any).auth?.user?.id;
+    const userId = request.auth?.user.id;
 
     if (!entityType || !entityId || !body) {
       response.status(400).json({
@@ -28,9 +29,10 @@ collaborationRouter.post(
         userId!
       );
       response.status(201).json({ data: note });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -57,7 +59,7 @@ collaborationRouter.get(
         entityId as string
       );
       response.json({ data: notes });
-    } catch (err) {
+    } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to fetch notes" },
       });
@@ -72,14 +74,15 @@ collaborationRouter.delete(
   requirePermission("collab.notes.manage"),
   async (request: Request, response: Response) => {
     const { id } = request.params;
-    const userId = (request as any).auth?.user?.id;
+    const userId = request.auth?.user.id;
 
     try {
       await collaborationService.deleteNote(String(id), userId!);
       response.json({ data: { deleted: true } });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -99,7 +102,7 @@ collaborationRouter.get(
         assignee: assignee as string,
       });
       response.json({ data: tasks });
-    } catch (err) {
+    } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to fetch tasks" },
       });
@@ -114,8 +117,6 @@ collaborationRouter.post(
   requirePermission("collab.tasks.manage"),
   async (request: Request, response: Response) => {
     const { title, entityType, entityId, assigneeId, dueAt, priority } = request.body;
-    const userId = (request as any).auth?.user?.id;
-
     if (!title || !entityType || !entityId || !dueAt) {
       response.status(400).json({
         error: { code: "bad_request", message: "title, entityType, entityId and dueAt required" },
@@ -133,9 +134,10 @@ collaborationRouter.post(
         priority
       );
       response.status(201).json({ data: task });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -148,8 +150,8 @@ collaborationRouter.patch(
   requirePermission("collab.tasks.manage"),
   async (request: Request, response: Response) => {
     const { id } = request.params;
-    const { completed, priority } = request.body;
-    const userId = (request as any).auth?.user?.id;
+    const { completed } = request.body;
+    const userId = request.auth?.user.id;
 
     try {
       if (completed) {
@@ -159,9 +161,10 @@ collaborationRouter.patch(
         const task = await collaborationService.reopenTask(String(id));
         response.json({ data: task });
       }
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -178,9 +181,10 @@ collaborationRouter.post(
     try {
       const task = await collaborationService.reopenTask(String(id));
       response.json({ data: task });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -195,7 +199,7 @@ collaborationRouter.get(
     try {
       const tags = await collaborationService.getTags();
       response.json({ data: tags });
-    } catch (err) {
+    } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to fetch tags" },
       });
@@ -221,9 +225,10 @@ collaborationRouter.post(
     try {
       const tag = await collaborationService.createTag(name, color);
       response.status(201).json({ data: tag });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -236,7 +241,7 @@ collaborationRouter.post(
   requirePermission("collab.tags.manage"),
   async (request: Request, response: Response) => {
     const { sourceTagId, targetTagId } = request.body;
-    const userId = (request as any).auth?.user?.id;
+    const userId = request.auth?.user.id;
 
     if (!sourceTagId || !targetTagId) {
       response.status(400).json({
@@ -248,9 +253,10 @@ collaborationRouter.post(
     try {
       await collaborationService.mergeTags(sourceTagId, targetTagId, userId!);
       response.json({ data: { success: true } });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -264,8 +270,6 @@ collaborationRouter.post(
   async (request: Request, response: Response) => {
     const { type, id } = request.params;
     const { tagId } = request.body;
-    const userId = (request as any).auth?.user?.id;
-
     if (!tagId) {
       response.status(400).json({
         error: { code: "bad_request", message: "tagId required" },
@@ -280,9 +284,10 @@ collaborationRouter.post(
         tagId
       );
       response.json({ data: { success: true } });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -296,8 +301,6 @@ collaborationRouter.delete(
   async (request: Request, response: Response) => {
     const { type, id } = request.params;
     const { tagId } = request.body;
-    const userId = (request as any).auth?.user?.id;
-
     if (!tagId) {
       response.status(400).json({
         error: { code: "bad_request", message: "tagId required" },
@@ -312,9 +315,10 @@ collaborationRouter.delete(
         tagId
       );
       response.json({ data: { success: true } });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }

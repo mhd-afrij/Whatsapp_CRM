@@ -1,6 +1,5 @@
-import { repositories } from "../../data";
+import { database } from "../../data";
 import { AppError } from "../auth/errors";
-import { requirePermission } from "../auth/auth.middleware";
 
 export type ConversationStatus = "Open" | "Pending" | "Closed";
 export type InboxTab = "Mine" | "Unassigned" | "All";
@@ -52,7 +51,7 @@ export class ConversationsService {
     // Build WHERE clause based on role visibility
     // Agents see assigned and unassigned; leads/admins see all
     const whereConditions: string[] = [];
-    const params: any[] = [];
+    const params: unknown[] = [];
 
     // Role-based visibility - this is enforced in the SQL WHERE clause
     // by inboxService.list(), not in the UI
@@ -65,6 +64,11 @@ export class ConversationsService {
     if (status) {
       whereConditions.push(`status = $${params.length + 1}`);
       params.push(status);
+    }
+
+    if (assignee) {
+      whereConditions.push(`assignee_id = $${params.length + 1}`);
+      params.push(assignee);
     }
 
     if (tag) {
@@ -83,7 +87,7 @@ export class ConversationsService {
 
     // In production, this would query Supabase with the above WHERE clause
     // and apply role-based visibility in the SQL layer
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       ?.from("crm_conversations")
       .select("*")
       .whereRaw(whereClause, params)
@@ -91,13 +95,13 @@ export class ConversationsService {
 
     if (error) throw error;
 
-    return data as CrmConversation[];
+    return data as unknown as CrmConversation[];
   }
 
   async get(id: string, userId: string, role: string) {
     // Check visibility: agents can only see assigned/unassigned they have access to
     // leads/admins see all
-    const query = (repositories as any)?.db
+    const query = database.db
       ?.from("crm_conversations")
       .select("*")
       .where("id", "=", id);
@@ -120,9 +124,9 @@ export class ConversationsService {
     return conversation;
   }
 
-  async claim(conversationId: string, userId: string, userRole: string) {
+  async claim(conversationId: string, userId: string, _userRole: string) {
     // Single atomic statement: UPDATE conversations SET assignee_id=$me WHERE id=$id AND assignee_id IS NULL RETURNING *
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       ?.from("crm_conversations")
       .where("id", "=", conversationId)
       .where("assignee_id", "is", null)
@@ -143,10 +147,10 @@ export class ConversationsService {
     return data;
   }
 
-  async assign(conversationId: string, targetUserId: string, userId: string, userRole: string) {
+  async assign(conversationId: string, targetUserId: string, _userId: string, _userRole: string) {
     // Check permission: inbox.assign required
     // Write assignment history, audit log, emit events
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       ?.from("crm_conversations")
       .where("id", "=", conversationId)
       .update({ assignee_id: targetUserId })
@@ -165,8 +169,8 @@ export class ConversationsService {
     return data;
   }
 
-  async unassign(conversationId: string, userId: string, userRole: string) {
-    const { data, error } = await (repositories as any)?.db
+  async unassign(conversationId: string, _userId: string, _userRole: string) {
+    const { data, error } = await database.db
       ?.from("crm_conversations")
       .where("id", "=", conversationId)
       .update({ assignee_id: null })
@@ -191,9 +195,9 @@ export class ConversationsService {
     userRole: string
   ) {
     // Enforce visibility: server validates the caller can modify this conversation
-    const conversation = await this.get(conversationId, "", userRole);
+    await this.get(conversationId, "", userRole);
 
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       ?.from("crm_conversations")
       .where("id", "=", conversationId)
       .update(updates)
@@ -212,9 +216,9 @@ export class ConversationsService {
     return data;
   }
 
-  async markRead(conversationId: string, userId: string) {
+  async markRead(conversationId: string, _userId: string) {
     // Set unread to 0 for the user's view and emit conversation.read
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       ?.from("crm_conversations")
       .where("id", "=", conversationId)
       .update({ unread_count: 0 })
@@ -238,7 +242,7 @@ export class ConversationsService {
     cursor?: string,
     limit = 50
   ) {
-    const query = (repositories as any)?.db
+    const query = database.db
       ?.from("crm_messages")
       .select("*")
       .where("conversation_id", "=", conversationId)
@@ -253,7 +257,7 @@ export class ConversationsService {
 
     if (error) throw error;
 
-    return data as ThreadMessage[];
+    return data as unknown as ThreadMessage[];
   }
 }
 

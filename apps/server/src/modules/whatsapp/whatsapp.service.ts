@@ -1,6 +1,5 @@
-import { Client, LocalAuth, Message } from "whatsapp-web.js";
+import { Client, LocalAuth, Message, MessageMedia } from "whatsapp-web.js";
 import qrcode from "qrcode";
-import { env } from "../../config/env";
 import { getSupabaseAdminClient, isSupabaseAdminConfigured } from "../../config/supabase";
 
 export type WhatsAppConnectionStatus = "disconnected" | "connecting" | "connected" | "disconnecting";
@@ -56,7 +55,7 @@ export class WhatsAppService {
     this.onConnectionChangeCallbacks.forEach((cb) => cb(this.status));
   }
 
-  constructor() {
+  start(): void {
     this.initializeClient();
   }
 
@@ -65,7 +64,7 @@ export class WhatsAppService {
 
     if (supabase) {
       this.restoreSessionFromSupabase(supabase).then(() => {
-        if (this.client && (this.client as any)?.info) {
+        if (this.client?.info) {
           this.status = "connected";
           this.notifyStatusChange();
         }
@@ -77,7 +76,9 @@ export class WhatsAppService {
     }
   }
 
-  private async restoreSessionFromSupabase(supabase: any): Promise<boolean> {
+  private async restoreSessionFromSupabase(
+    supabase: ReturnType<typeof getSupabaseAdminClient>,
+  ): Promise<boolean> {
     try {
       const { data } = await supabase
         .from("whatsapp_sessions")
@@ -85,7 +86,10 @@ export class WhatsAppService {
         .single();
 
       if (data && data.sessionData && data.expiresAt > new Date()) {
-        const session: any = JSON.parse(data.sessionData);
+        const session = JSON.parse(data.sessionData) as {
+          options?: unknown;
+          authInfo?: unknown;
+        };
         this.client = new Client({
           authStrategy: new LocalAuth({
             clientId: "whatsapp-crm",
@@ -93,10 +97,10 @@ export class WhatsAppService {
           puppeteer: { headless: true },
         });
 
-        // @ts-ignore - whatsapp-web.js sets properties dynamically
-        this.client._options = session.options;
-        // @ts-ignore
-        this.client._authInfo = session.authInfo;
+        Object.assign(this.client, {
+          _options: session.options,
+          _authInfo: session.authInfo,
+        });
 
         this.client.once("ready", () => {
           this.status = "connected";
@@ -160,9 +164,9 @@ export class WhatsAppService {
     this.client.on("message_create", (msg: Message) => this.handleIncomingMessage(msg));
     this.client.on("composing", (jid: string) => console.log("Composing", jid));
     this.client.on("paused", () => console.log("Client paused"));
-    this.client.on("session_ready", (session: any) => console.log("Session ready", session));
+    this.client.on("session_ready", (session: unknown) => console.log("Session ready", session));
     this.client.on("no_qr", () => console.log("No QR available"));
-    this.client.on("authenticated", (session: any) => console.log("Authenticated", session));
+    this.client.on("authenticated", (session: unknown) => console.log("Authenticated", session));
     this.client.on("auth_failure", (msg: Message) => console.error("Auth failure", msg));
     this.client.on("ready", () => console.log("Client is ready!"));
 
@@ -173,7 +177,7 @@ export class WhatsAppService {
     if (!isSupabaseAdminConfigured() || !this.client) return;
 
     try {
-      const sessionData: any = this.client?.info ? JSON.stringify(this.client.info) : null;
+      const sessionData = this.client?.info ? JSON.stringify(this.client.info) : null;
       const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
       const { error } = await getSupabaseAdminClient()
@@ -196,14 +200,12 @@ export class WhatsAppService {
   }
 
   private generateQRCode(qr: string): void {
-    // @ts-ignore - qrcode callback signature
-    qrcode.toDataURL(qr, (err: any, data: string) => {
-      if (err) {
-        console.error("QR code generation error:", err);
-        this.qrCode = null;
-      } else {
-        this.qrCode = data;
-      }
+    qrcode.toDataURL(qr).then((data) => {
+      this.qrCode = data;
+      this.notifyStatusChange();
+    }).catch((error: unknown) => {
+      console.error("QR code generation error:", error);
+      this.qrCode = null;
       this.notifyStatusChange();
     });
   }
@@ -218,26 +220,28 @@ export class WhatsAppService {
       timestamp: new Date(msg.timestamp),
     };
 
-    if ((msg as any).hasMedia && (msg as any).mediaUrl) {
-      msgData.mediaUrl = (msg as any).mediaUrl;
+    const message = msg as Message & { mediaUrl?: string; caption?: string };
+    if (message.hasMedia && message.mediaUrl) {
+      msgData.mediaUrl = message.mediaUrl;
     }
-    if ((msg as any).caption) {
-      msgData.caption = (msg as any).caption;
+    if (message.caption) {
+      msgData.caption = message.caption;
     }
 
     this.pendingMessageIds.add(msgData.id);
     this.onMessageCallbacks.forEach((cb) => cb(msgData));
 
-    if ((msg as any).hasMedia) {
-      msg.downloadMedia().then((file: any) => {
+    if (msg.hasMedia) {
+      msg.downloadMedia().then((file) => {
+        if (!file) return;
         const mediaMsg: WhatsAppMessage & { data: Buffer; mimeType: string } = {
           ...msgData,
-          data: file.data,
+          data: Buffer.from(file.data, "base64"),
           mimeType: file.mimetype,
         };
         this.onMediaCallbacks.forEach((cb) => cb(mediaMsg));
-      }).catch((err: any) => {
-        console.error("Failed to download media:", err);
+      }).catch((error: unknown) => {
+        console.error("Failed to download media:", error);
       });
     }
   }
@@ -264,7 +268,6 @@ export class WhatsAppService {
     try {
       const cleanPhone = phone.replace(/\D/g, "");
       const recipient = cleanPhone.includes("@c.us") ? phone : `${phone}@c.us`;
-      // @ts-ignore
       await this.client.sendMessage(recipient, text);
       return { success: true, messageId: `msg_${Date.now()}` };
     } catch (error) {
@@ -282,8 +285,11 @@ export class WhatsAppService {
     try {
       const cleanPhone = phone.replace(/\D/g, "");
       const recipient = cleanPhone.includes("@c.us") ? phone : `${phone}@c.us`;
-      // @ts-ignore
-      await this.client.sendMessage(recipient, media, { caption, ptt: false });
+      await this.client.sendMessage(
+        recipient,
+        new MessageMedia(mimeType, media.toString("base64")),
+        caption === undefined ? {} : { caption },
+      );
       return { success: true, messageId: `msg_${Date.now()}` };
     } catch (error) {
       console.error("Failed to send media:", error);
@@ -300,7 +306,6 @@ export class WhatsAppService {
     try {
       const cleanPhone = phone.replace(/\D/g, "");
       const recipient = cleanPhone.includes("@c.us") ? phone : `${phone}@c.us`;
-      // @ts-ignore - whatsapp-web.js may not fully support template messages in this version
       // In production, this would use the official Meta Cloud API endpoint
       console.log("Sending template:", template, "to:", recipient);
       return { success: true, messageId: `template_${Date.now()}` };
@@ -320,28 +325,27 @@ export class WhatsAppService {
 
   getConnectedPhoneNumber(): string | null {
     if (this.status === "connected" && this.client) {
-      // @ts-ignore - whatsapp-web.js sets properties dynamically
-      const info = (this.client as any).info;
-      if (info && info.phone_id) {
-        return info.phone_id;
-      }
+      return this.client.info.wid.user;
     }
     return null;
   }
 
-  handleConnectionError(error: any): string {
+  handleConnectionError(error: unknown): string {
     console.error("WhatsApp connection error:", error);
 
-    if (error?.code === "QUERY_TIMED_OUT") {
+    const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+    const message = error instanceof Error ? error.message : String(error);
+
+    if (code === "QUERY_TIMED_OUT") {
       return "Connection timed out. Please check your internet connection and try again.";
     }
-    if (error?.code === "AUTH_ERROR") {
+    if (code === "AUTH_ERROR") {
       return "Authentication failed. Your QR code may have expired. Click Refresh to reconnect.";
     }
-    if (error?.code === "SESSION_EXPIRED") {
+    if (code === "SESSION_EXPIRED") {
       return "Session expired. Please reconnect your WhatsApp account.";
     }
-    if (error?.message?.includes("ECONNREFUSED")) {
+    if (message.includes("ECONNREFUSED")) {
       return "Connection refused. WhatsApp server is temporarily unavailable.";
     }
     return "An unexpected error occurred. Please try again later.";
@@ -383,7 +387,7 @@ export class WhatsAppService {
     }
     this.reconnectTimer = setTimeout(() => {
       console.log("Attempting WhatsApp reconnection...");
-      if (this.client && (this.client as any)?.["_options"]) {
+      if (this.client) {
         this.client.initialize();
       }
     }, 5000);
@@ -416,7 +420,6 @@ scheduleAutoReconnect(): void {
       const message = this.outboundQueue[i];
       if (!message) continue;
       try {
-        // @ts-ignore
         await this.client.sendMessage(message.phone.includes("@c.us") ? message.phone : message.phone + "@c.us", message.text);
         this.outboundQueue.splice(i, 1);
         i--;

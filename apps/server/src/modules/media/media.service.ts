@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { env } from "../../config/env";
 import { getSupabaseAdminClient, isSupabaseAdminConfigured } from "../../config/supabase";
 
@@ -90,7 +91,7 @@ export class MediaService {
     }
 
     const mediaFile: MediaFile = {
-      id: crypto.randomUUID(),
+      id: randomUUID(),
       workspace_id: workspaceId,
       sha256,
       storage_path: storagePath,
@@ -108,8 +109,7 @@ export class MediaService {
 
   private computeSHA256(buffer: Buffer): string {
     // Simple SHA-256 implementation - in production use crypto module
-    const crypto = require("crypto");
-    return crypto.createHash("sha256").update(buffer).digest("hex");
+    return createHash("sha256").update(buffer).digest("hex");
   }
 
   private getExtension(mimeType: string): string {
@@ -133,8 +133,8 @@ export class MediaService {
   }
 
   private async findBySHA256AndWorkspace(
-    sha256: string,
-    workspaceId: string
+    _sha256: string,
+    _workspaceId: string
   ): Promise<MediaFile | null> {
     // Check database for existing file with same hash in workspace
     // Idempotent: returns existing file if same SHA-256 already stored in workspace

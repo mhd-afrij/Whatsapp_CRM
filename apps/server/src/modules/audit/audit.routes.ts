@@ -29,7 +29,7 @@ auditRouter.get(
         cursor: cursor as string,
       });
       response.json({ data: logs });
-    } catch (err) {
+    } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to fetch audit logs" },
       });
@@ -63,7 +63,7 @@ auditRouter.get(
       // Set headers for CSV download
       response.attachment("audit-logs.csv");
       response.send(csv);
-    } catch (err) {
+    } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to export audit logs" },
       });
