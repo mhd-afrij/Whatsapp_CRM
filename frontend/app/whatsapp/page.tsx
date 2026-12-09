@@ -1,11 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Image from "next/image";
 import { apiRequest } from "@/lib/api";
 import { AppShell } from "@/components/crm/AppShell";
-import WhatsAppConnectionCard from "@/components/crm/WhatsAppConnectionCard";
-import WhatsAppQRCode from "@/components/crm/WhatsAppQRCode";
-import WhatsAppMessagePanel from "@/components/crm/WhatsAppMessagePanel";
 
 export default function WhatsAppConnectionPage() {
   const [status, setStatus] = useState<
@@ -97,25 +95,54 @@ export default function WhatsAppConnectionPage() {
             WhatsApp Integration
           </h2>
 
-          <WhatsAppConnectionCard
-            status={status}
-            qrCode={qrCode}
-            phoneNumber={phoneNumber}
-            lastSync={lastSync}
-            onConnect={connectWhatsApp}
-            onDisconnect={disconnectWhatsApp}
-            onRefreshQR={refreshQR}
-          />
+          <div className="space-y-4">
+            <p>Status: {status}</p>
+            {phoneNumber ? <p>Connected number: {phoneNumber}</p> : null}
+            {lastSync ? <p>Last synced: {lastSync.toLocaleTimeString()}</p> : null}
+            {status === "connected" ? (
+              <button type="button" onClick={disconnectWhatsApp}>
+                Disconnect
+              </button>
+            ) : (
+              <button type="button" onClick={connectWhatsApp}>
+                Connect WhatsApp
+              </button>
+            )}
+            <button type="button" onClick={refreshQR}>
+              Refresh QR code
+            </button>
+          </div>
 
           {status !== "connected" ? (
-            <WhatsAppQRCode
-              qrCode={qrCode}
-              onRefresh={refreshQR}
-              isConnecting={status === "connecting"}
-            />
+            qrCode ? (
+              <Image
+                src={qrCode}
+                alt="WhatsApp connection QR code"
+                width={256}
+                height={256}
+                unoptimized
+              />
+            ) : (
+              <p>{status === "connecting" ? "Preparing QR code…" : "QR code unavailable"}</p>
+            )
           ) : null}
 
-          <WhatsAppMessagePanel onSend={sendMessage} initialMessages={[]} />
+          <form
+            className="flex gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const formData = new FormData(event.currentTarget);
+              void sendMessage(
+                String(formData.get("phone") ?? ""),
+                String(formData.get("message") ?? ""),
+              );
+              event.currentTarget.reset();
+            }}
+          >
+            <input name="phone" aria-label="Phone number" placeholder="Phone number" />
+            <input name="message" aria-label="Message" placeholder="Message" />
+            <button type="submit">Send message</button>
+          </form>
         </section>
       </div>
     </AppShell>

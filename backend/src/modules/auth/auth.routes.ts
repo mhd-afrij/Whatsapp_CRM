@@ -10,7 +10,25 @@ import {
 export const authRouter = Router();
 
 const rotateRefreshToken = async (_token: string): Promise<string> => "";
-const authService: any = {};
+interface AuthRouteService {
+  initiatePasswordReset(email: string): Promise<void>;
+  confirmPasswordReset(token: string, password: string): Promise<void>;
+  acceptInvite(name: string, password: string, token: string): Promise<void>;
+  listUsers(): Promise<unknown[]>;
+  createUser(input: { name: string; email: string; role?: string }): Promise<unknown>;
+  updateUser(id: string, updates: unknown): Promise<unknown>;
+  suspendUser(id: string): Promise<void>;
+  reactivateUser(id: string): Promise<void>;
+  forceLogoutUser(id: string): Promise<void>;
+  bulkInviteUsers(csvData: string): Promise<unknown[]>;
+  listRoles(): Promise<unknown[]>;
+  createRole(input: { name: string; isSystem?: boolean }): Promise<unknown>;
+  updateRole(id: string, updates: unknown): Promise<unknown>;
+  getRole(id: string): Promise<{ isSystem?: boolean } | null>;
+  deleteRole(id: string): Promise<void>;
+  listPermissions(): Promise<unknown[]>;
+}
+const authService = {} as AuthRouteService;
 
 function extractToken(request: Request): string | null {
   const authHeader = request.headers.authorization;
@@ -190,7 +208,7 @@ authRouter.patch("/users/:id", async (request: Request, response: Response) => {
   const { id } = request.params;
   const updates = request.body;
   try {
-    const user = await authService.updateUser(id, updates);
+    const user = await authService.updateUser(String(id), updates);
     response.status(200).json({ data: user });
   } catch (err) {
     response.status(500).json({ error: err instanceof Error ? err.message : "Failed to update user" });
@@ -206,7 +224,7 @@ authRouter.post("/users/:id/suspend", async (request: Request, response: Respons
   }
   const { id } = request.params;
   try {
-    await authService.suspendUser(id);
+    await authService.suspendUser(String(id));
     response.status(200).json({ message: "User suspended successfully" });
   } catch (err) {
     response.status(500).json({ error: err instanceof Error ? err.message : "Failed to suspend user" });
@@ -222,7 +240,7 @@ authRouter.post("/users/:id/reactivate", async (request: Request, response: Resp
   }
   const { id } = request.params;
   try {
-    await authService.reactivateUser(id);
+    await authService.reactivateUser(String(id));
     response.status(200).json({ message: "User reactivated successfully" });
   } catch (err) {
     response.status(500).json({ error: err instanceof Error ? err.message : "Failed to reactivate user" });
@@ -238,7 +256,7 @@ authRouter.post("/users/:id/force-logout", async (request: Request, response: Re
   }
   const { id } = request.params;
   try {
-    await authService.forceLogoutUser(id);
+    await authService.forceLogoutUser(String(id));
     response.status(200).json({ message: "User force logged out successfully" });
   } catch (err) {
     response.status(500).json({ error: err instanceof Error ? err.message : "Failed to force logout user" });
@@ -309,7 +327,7 @@ authRouter.patch("/roles/:id", async (request: Request, response: Response) => {
   const { id } = request.params;
   const updates = request.body;
   try {
-    const role = await authService.updateRole(id, updates);
+    const role = await authService.updateRole(String(id), updates);
     response.status(200).json({ data: role });
   } catch (err) {
     response.status(500).json({ error: err instanceof Error ? err.message : "Failed to update role" });
@@ -326,12 +344,12 @@ authRouter.delete("/roles/:id", async (request: Request, response: Response) => 
   const { id } = request.params;
   try {
     // Check if role is system role - prevent deletion
-    const role = await authService.getRole(id);
+    const role = await authService.getRole(String(id));
     if (role?.isSystem) {
       response.status(403).json({ error: "System roles cannot be deleted" });
       return;
     }
-    await authService.deleteRole(id);
+    await authService.deleteRole(String(id));
     response.status(200).json({ message: "Role deleted successfully" });
   } catch (err) {
     response.status(500).json({ error: err instanceof Error ? err.message : "Failed to delete role" });

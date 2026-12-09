@@ -1,8 +1,10 @@
 import { Router, type Request, type Response } from "express";
 import { auditService } from "./audit.service";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
+import { apiRateLimiter } from "../../middleware/rate-limit";
 
 const auditRouter = Router();
+auditRouter.use(apiRateLimiter);
 
 // GET /api/v1/audit-logs - list audit logs
 auditRouter.get(
@@ -29,7 +31,7 @@ auditRouter.get(
         cursor: cursor as string,
       });
       response.json({ data: logs });
-    } catch (err) {
+    } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to fetch audit logs" },
       });
@@ -63,7 +65,7 @@ auditRouter.get(
       // Set headers for CSV download
       response.attachment("audit-logs.csv");
       response.send(csv);
-    } catch (err) {
+    } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to export audit logs" },
       });

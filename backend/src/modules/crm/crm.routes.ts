@@ -1,9 +1,12 @@
 import { Router, type Request, type Response } from "express";
 import { crmService } from "./crm.service";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
+import { getErrorDetails } from "../auth/errors";
 import { z } from "zod";
+import { apiRateLimiter } from "../../middleware/rate-limit";
 
 const crmRouter = Router();
+crmRouter.use(apiRateLimiter);
 
 // POST /api/v1/customers - create customer from contact
 crmRouter.post(
@@ -12,7 +15,7 @@ crmRouter.post(
   requirePermission("crm.lead.edit"),
   async (request: Request, response: Response) => {
     const { contactId } = request.body;
-    const userId = (request as any).auth?.user?.id;
+    const userId = request.auth?.user.id;
 
     if (!contactId) {
       response.status(400).json({
@@ -27,9 +30,10 @@ crmRouter.post(
         userId!,
       );
       response.status(201).json({ data: customer });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -44,7 +48,7 @@ crmRouter.get(
     try {
       const customers = await crmService.listCustomers();
       response.json({ data: customers });
-    } catch (err) {
+    } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to fetch customers" },
       });
@@ -59,15 +63,16 @@ crmRouter.get(
   requirePermission("crm.lead.edit"),
   async (request: Request, response: Response) => {
     const { id } = request.params;
-    const userId = (request as any).auth?.user?.id;
-    const role = (request as any).auth?.role?.name;
+    const userId = request.auth?.user.id;
+    const role = request.auth?.role.name;
 
     try {
-      const customer = await crmService.getCustomer(String(id), userId, role);
+      const customer = await crmService.getCustomer(String(id), userId!, role!);
       response.json({ data: customer });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -88,7 +93,7 @@ crmRouter.get(
         cursor as string,
       );
       response.json({ data: leads });
-    } catch (err) {
+    } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to fetch leads" },
       });
@@ -103,7 +108,7 @@ crmRouter.post(
   requirePermission("crm.lead.edit"),
   async (request: Request, response: Response) => {
     const body = request.body;
-    const userId = (request as any).auth?.user?.id;
+    const userId = request.auth?.user.id;
 
     // Schema validation
     const result = z.object({
@@ -113,7 +118,7 @@ crmRouter.post(
       value: z.string().trim().default("$0 / yr"),
       priority: z.enum(["High Priority", "Medium", "Normal", "Closed Won", "Closed Lost"]).default("Normal"),
       tag: z.string().trim().default("SMB"),
-      owner: z.string().trim().default(userId),
+      owner: z.string().trim().default(userId ?? ""),
       expectedClose: z.string().trim().default("Next Month"),
       conversationId: z.string().optional(),
     }).safeParse(body);
@@ -137,9 +142,10 @@ crmRouter.post(
         result.data.conversationId ?? "",
       );
       response.status(201).json({ data: lead });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -153,15 +159,16 @@ crmRouter.patch(
   async (request: Request, response: Response) => {
     const { id } = request.params;
     const updates = request.body;
-    const userId = (request as any).auth?.user?.id;
-    const role = (request as any).auth?.role?.name;
+    const userId = request.auth?.user.id;
+    const role = request.auth?.role.name;
 
     try {
-      const updated = await crmService.updateLead(String(id), updates, userId, role);
+      const updated = await crmService.updateLead(String(id), updates, userId!, role!);
       response.json({ data: updated });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -175,8 +182,7 @@ crmRouter.post(
   async (request: Request, response: Response) => {
     const { id } = request.params;
     const { stageId } = request.body;
-    const userId = (request as any).auth?.user?.id;
-    const role = (request as any).auth?.role?.name;
+    const userId = request.auth?.user.id;
 
     if (!stageId) {
       response.status(400).json({
@@ -186,11 +192,12 @@ crmRouter.post(
     }
 
     try {
-      const moved = await crmService.moveLeadStage(String(id), stageId as any, userId);
+      const moved = await crmService.moveLeadStage(String(id), stageId, userId!);
       response.json({ data: moved });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -205,7 +212,7 @@ crmRouter.get(
     try {
       const stages = await crmService.listPipelineStages();
       response.json({ data: stages });
-    } catch (err) {
+    } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to fetch pipeline stages" },
       });
@@ -220,7 +227,7 @@ crmRouter.patch(
   requirePermission("crm.lead.manage"),
   async (request: Request, response: Response) => {
     const { stageIds } = request.body;
-    const userId = (request as any).auth?.user?.id;
+    const userId = request.auth?.user.id;
 
     if (!stageIds || !Array.isArray(stageIds)) {
       response.status(400).json({
@@ -230,11 +237,12 @@ crmRouter.patch(
     }
 
     try {
-      const reordered = await crmService.reorderPipelineStages(stageIds, userId);
+      const reordered = await crmService.reorderPipelineStages(stageIds, userId!);
       response.json({ data: reordered });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -249,7 +257,7 @@ crmRouter.get(
     try {
       const fields = await crmService.listCustomFields();
       response.json({ data: fields });
-    } catch (err) {
+    } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to fetch custom fields" },
       });
@@ -279,9 +287,10 @@ crmRouter.post(
         required,
       );
       response.status(201).json({ data: field });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }

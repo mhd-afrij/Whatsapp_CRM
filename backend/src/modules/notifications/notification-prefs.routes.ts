@@ -1,8 +1,11 @@
 import { Router, type Request, type Response } from "express";
 import { notificationPrefsService } from "./notification-prefs.service";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
+import { getErrorDetails } from "../auth/errors";
+import { apiRateLimiter } from "../../middleware/rate-limit";
 
 const prefsRouter = Router();
+prefsRouter.use(apiRateLimiter);
 
 // GET /api/v1/notification-prefs - get user notification preferences
 prefsRouter.get(
@@ -10,7 +13,7 @@ prefsRouter.get(
   requireAuth,
   requirePermission("settings.view"),
   async (request: Request, response: Response) => {
-    const userId = (request as any).auth?.user?.id;
+    const userId = request.auth?.user.id;
 
     if (!userId) {
       response.status(401).json({
@@ -22,7 +25,7 @@ prefsRouter.get(
     try {
       const prefs = await notificationPrefsService.getUserPrefs(userId);
       response.json({ data: prefs });
-    } catch (err) {
+    } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to fetch notification preferences" },
       });
@@ -36,7 +39,7 @@ prefsRouter.put(
   requireAuth,
   requirePermission("settings.manage"),
   async (request: Request, response: Response) => {
-    const userId = (request as any).auth?.user?.id;
+    const userId = request.auth?.user.id;
     const prefs = request.body;
 
     if (!userId || !Array.isArray(prefs)) {
@@ -52,9 +55,10 @@ prefsRouter.put(
         prefs
       );
       response.json({ data: updated });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }

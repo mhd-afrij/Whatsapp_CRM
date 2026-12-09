@@ -1,6 +1,4 @@
-import { repositories } from "../../data";
-import { AppError } from "../auth/errors";
-import { requirePermission } from "../auth/auth.middleware";
+import { database } from "../../data";
 
 export type SettingKey =
   | "workspace_name"
@@ -19,12 +17,12 @@ export interface WorkspaceSettings {
 
 export class SettingsService {
   async getAllSettings() {
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("workspace_settings")
       .select("*");
 
     if (error) throw error;
-    return data as WorkspaceSettings[];
+    return data as unknown as WorkspaceSettings[];
   }
 
   async updateSetting(
@@ -33,7 +31,7 @@ export class SettingsService {
     userId: string
   ) {
     // Validate the key is valid
-    const { data: existing, error: notFound } = await (repositories as any)?.db
+    const { error: notFound } = await database.db
       .from("workspace_settings")
       .select("*")
       .eq("key", key)
@@ -41,7 +39,7 @@ export class SettingsService {
 
     if (notFound) {
       // Create new setting
-      const { data, error } = await (repositories as any)?.db
+      const { data, error } = await database.db
         .from("workspace_settings")
         .insert({ key, value, updated_by: userId })
         .select()
@@ -56,7 +54,7 @@ export class SettingsService {
     }
 
     // Update existing setting
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("workspace_settings")
       .update({ value, updated_by: userId, updated_at: new Date() })
       .eq("key", key)
