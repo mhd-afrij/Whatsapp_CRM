@@ -208,21 +208,22 @@ function ToggleRow({
 
 export default function SettingsPage() {
   const [activeSection, setActiveSection] = useState<SectionId>("workspace");
-  const [settings, setSettings] = useState<SettingsState>(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState<SettingsState>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const local = localStorage.getItem(STORAGE_KEY);
+        if (local) return { ...DEFAULT_SETTINGS, ...JSON.parse(local) };
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return DEFAULT_SETTINGS;
+  });
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
 
   useEffect(() => {
     let active = true;
-    try {
-      const local = localStorage.getItem(STORAGE_KEY);
-      if (local) {
-        setSettings((prev) => ({ ...prev, ...JSON.parse(local) }));
-      }
-    } catch {
-      // ignore storage errors
-    }
-
     apiRequest<Partial<SettingsState>>("/api/v1/settings")
       .then((data) => {
         if (active && data) {

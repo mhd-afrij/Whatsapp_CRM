@@ -88,7 +88,6 @@ export default function AnalyticsPage() {
 
   useEffect(() => {
     let active = true;
-    setData(FALLBACK_ANALYTICS[range]);
     apiRequest<AnalyticsData>(`/api/v1/analytics?range=${range}`)
       .then((res) => {
         if (active && res) setData(res);

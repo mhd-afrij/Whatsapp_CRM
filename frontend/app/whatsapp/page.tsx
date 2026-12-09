@@ -90,7 +90,7 @@ export default function WhatsAppAccountsPage() {
   const [pairingLoading, setPairingLoading] = useState(false);
   const [now, setNow] = useState(0);
   useEffect(() => {
-    setNow(Date.now());
+    queueMicrotask(() => setNow(Date.now()));
   }, []);
   const [newName, setNewName] = useState("");
   const [phone, setPhone] = useState("");
@@ -104,7 +104,9 @@ export default function WhatsAppAccountsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const selectedIdRef = useRef<string | null>(null);
-  selectedIdRef.current = selectedId;
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
 
   const loadAccounts = useCallback(async () => {
     try {
@@ -156,7 +158,7 @@ export default function WhatsAppAccountsPage() {
   }, []);
 
   useEffect(() => {
-    void loadAccounts();
+    queueMicrotask(() => void loadAccounts());
   }, [loadAccounts]);
 
   useEffect(() => {
@@ -251,7 +253,7 @@ export default function WhatsAppAccountsPage() {
 
   useEffect(() => {
     if (!qrCode) {
-      setQrDataUrl(null);
+      queueMicrotask(() => setQrDataUrl(null));
       return;
     }
     QRCode.toDataURL(qrCode, { width: 220, margin: 2 })

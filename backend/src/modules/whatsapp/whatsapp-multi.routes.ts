@@ -130,10 +130,11 @@ whatsappMultiRouter.post(
         phoneNumber,
       );
       response.json({ data: { pairingCode } });
-    } catch (err: any) {
-      response.status(err?.status || 400).json({
-        error: err?.message || "Failed to generate pairing code",
-        code: err?.code || "pairing_failed",
+    } catch (err: unknown) {
+      const e = err as { status?: number; code?: string; message?: string };
+      response.status(e?.status || 400).json({
+        error: e?.message || "Failed to generate pairing code",
+        code: e?.code || "pairing_failed",
       });
     }
   },
