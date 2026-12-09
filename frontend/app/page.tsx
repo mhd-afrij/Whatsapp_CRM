@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { OverviewData } from "@whatsapp-crm/shared";
-import { Inbox, MessageSquare, Sparkles, TrendingUp, Users, Zap } from "lucide-react";
+import { Inbox, MessageSquare, TrendingUp, Users, Zap } from "lucide-react";
 
 type DatePreset = "today" | "yesterday" | "last7" | "last30" | "thisMonth" | "custom";
 
@@ -265,9 +265,9 @@ export default function OverviewPage() {
         </div>
       </div>
 
-      {/* Secondary KPIs + AI Insights */}
-      <div className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-2 bg-[#111923]/90 backdrop-blur-md border border-white/[0.08] rounded-2xl p-4">
+      {/* Secondary KPIs */}
+      <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-[#111923]/90 backdrop-blur-md border border-white/[0.08] rounded-2xl p-4">
           <div className="flex items-center justify-between text-[#8996A8] text-[12px]">
             <span>Total Contacts</span>
             <Users className="w-4 h-4 text-[#00B8D9]" strokeWidth={1.5} />
@@ -277,7 +277,7 @@ export default function OverviewPage() {
           </p>
         </div>
 
-        <div className="lg:col-span-2 bg-[#111923]/90 backdrop-blur-md border border-white/[0.08] rounded-2xl p-4">
+        <div className="bg-[#111923]/90 backdrop-blur-md border border-white/[0.08] rounded-2xl p-4">
           <div className="flex items-center justify-between text-[#8996A8] text-[12px]">
             <span>Active Leads</span>
             <TrendingUp className="w-4 h-4 text-[#00D6A0]" strokeWidth={1.5} />
@@ -287,34 +287,13 @@ export default function OverviewPage() {
           </p>
         </div>
 
-        <div className="lg:col-span-2 bg-[#111923]/90 backdrop-blur-md border border-white/[0.08] rounded-2xl p-4">
+        <div className="bg-[#111923]/90 backdrop-blur-md border border-white/[0.08] rounded-2xl p-4">
           <div className="flex items-center justify-between text-[#8996A8] text-[12px]">
             <span>Avg Response</span>
             <Zap className="w-4 h-4 text-[#F5B84B]" strokeWidth={1.5} />
           </div>
           <p className="text-[22px] font-bold text-[#F1F5F9] font-mono tabular-nums mt-2">
             2m 14s
-          </p>
-        </div>
-
-        {/* AI Insights Panel */}
-        <div className="lg:col-span-6 bg-[#111923]/90 backdrop-blur-md border border-[#9B8AFF]/25 rounded-2xl p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="p-1.5 rounded-lg bg-[#9B8AFF]/15 text-[#9B8AFF]">
-                <Sparkles className="w-4 h-4" strokeWidth={1.5} />
-              </span>
-              <span className="text-[14px] font-semibold text-[#F1F5F9]">
-                AI Insights
-              </span>
-            </div>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#9B8AFF]/10 border border-[#9B8AFF]/25 text-[#9B8AFF]">
-              Preview
-            </span>
-          </div>
-          <p className="text-[13px] text-[#8996A8] mt-2">
-            <span className="text-[#00B8D9] font-semibold">{overview.unreadCount} unread</span>{" "}
-            conversations in Shared Inbox — prioritize VIP leads awaiting follow-up.
           </p>
         </div>
       </div>

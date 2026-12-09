@@ -215,8 +215,4 @@ export interface OverviewData {
   unreadConversations: number;
   webhookLatency: string;
   recentActivities: CrmAuditLog[];
-  newLeads: number;
-  activeLeads: number;
-  pendingFollowUps: number;
-  unreadConversations: number;
 }

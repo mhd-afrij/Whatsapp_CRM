@@ -22,7 +22,6 @@ import {
   Plus,
   Search,
   Settings,
-  Sparkles,
   Tag,
   TrendingUp,
   Users,
@@ -47,7 +46,6 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Tasks & Calendar", href: "/tasks", icon: Calendar },
   { label: "Tags & Segments", href: "/tags", icon: Tag },
   { label: "Analytics & Reports", href: "/analytics", icon: BarChart3 },
-  { label: "AI Insights", href: "/ai-insights", icon: Sparkles },
   { label: "Team Management", href: "/team", icon: Users },
   {
     label: "WhatsApp Connection",
