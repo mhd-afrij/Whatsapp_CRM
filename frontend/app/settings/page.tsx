@@ -214,16 +214,18 @@ export default function SettingsPage() {
 
   useEffect(() => {
     let active = true;
-    try {
-      const local = localStorage.getItem(STORAGE_KEY);
-      if (local) {
-        setSettings((prev) => ({ ...prev, ...JSON.parse(local) }));
-      }
-    } catch {
-      // ignore storage errors
-    }
-
-    apiRequest<Partial<SettingsState>>("/api/v1/settings")
+    Promise.resolve()
+      .then(() => {
+        try {
+          const local = localStorage.getItem(STORAGE_KEY);
+          if (active && local) {
+            setSettings((prev) => ({ ...prev, ...JSON.parse(local) }));
+          }
+        } catch {
+          // ignore storage errors
+        }
+      })
+      .then(() => apiRequest<Partial<SettingsState>>("/api/v1/settings"))
       .then((data) => {
         if (active && data) {
           setSettings((prev) => ({ ...prev, ...data }));
