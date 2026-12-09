@@ -29,12 +29,16 @@ const codec: BaileysJsonCodec = {
     Buffer.isBuffer(value)
       ? { __buffer: value.toString("hex") }
       : value,
-  reviver: (_key, value: any) =>
-    value && typeof value === "object" && typeof value.__buffer === "string"
-      ? Buffer.from(value.__buffer, "hex")
-      : value && typeof value === "object" && value.type === "Buffer" && Array.isArray(value.data)
-        ? Buffer.from(value.data)
-        : value,
+  reviver: (_key, value: unknown) => {
+    const v = value as { __buffer?: unknown; type?: unknown; data?: unknown } | null;
+    if (v && typeof v === "object" && typeof v.__buffer === "string") {
+      return Buffer.from(v.__buffer, "hex");
+    }
+    if (v && typeof v === "object" && v.type === "Buffer" && Array.isArray(v.data)) {
+      return Buffer.from(v.data as number[]);
+    }
+    return value;
+  },
 };
 
 const initCreds = () => ({ me: null, noiseKey: Buffer.from("key") });

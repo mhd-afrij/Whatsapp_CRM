@@ -60,14 +60,16 @@ export function useWhatsAppRealtime(
   handlers: WhatsAppRealtimeHandlers,
 ): boolean {
   const handlersRef = useRef(handlers);
-  handlersRef.current = handlers;
+  useEffect(() => {
+    handlersRef.current = handlers;
+  });
   const [isConnected, setIsConnected] = useState(false);
 
   useEffect(() => {
     const socket = getWhatsAppSocket();
     if (!socket) return;
 
-    const bindings: Array<[string, (...args: any[]) => void]> = [
+    const bindings: Array<[string, (...args: unknown[]) => void]> = [
       ["connect", () => setIsConnected(true)],
       ["disconnect", () => setIsConnected(false)],
       [
@@ -113,7 +115,7 @@ export function useWhatsAppRealtime(
     ];
 
     for (const [event, handler] of bindings) socket.on(event, handler);
-    setIsConnected(socket.connected);
+    queueMicrotask(() => setIsConnected(socket.connected));
 
     return () => {
       for (const [event, handler] of bindings) socket.off(event, handler);
