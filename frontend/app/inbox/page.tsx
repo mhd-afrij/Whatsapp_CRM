@@ -21,20 +21,21 @@ import {
   UserCheck,
 } from "lucide-react";
 import { AppShell } from "@/components/crm/AppShell";
+import { useWhatsAppRealtime } from "@/hooks/useWhatsAppRealtime";
 import { apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 type FilterTab =
-  | "All (24)"
-  | "My (8)"
+  | "All"
+  | "My"
   | "Unassigned"
   | "Open"
   | "Pending"
   | "Closed";
 
 const FILTER_TABS: FilterTab[] = [
-  "All (24)",
-  "My (8)",
+  "All",
+  "My",
   "Unassigned",
   "Open",
   "Pending",
@@ -42,37 +43,192 @@ const FILTER_TABS: FilterTab[] = [
 ];
 
 export default function SharedInboxPage() {
-  const [activeFilter, setActiveFilter] = useState<FilterTab>("All (24)");
+  const [activeFilter, setActiveFilter] = useState<FilterTab>("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [conversations, setConversations] = useState<CrmConversation[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
   const [draft, setDraft] = useState("");
   const [isPrivateNoteMode, setIsPrivateNoteMode] = useState(false);
   const [sending, setSending] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [mobileShowThread, setMobileShowThread] = useState(false);
+  const [connectedAccountId, setConnectedAccountId] = useState<string | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<string>("DISCONNECTED");
+  const [sendError, setSendError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    apiRequest<{ items: CrmConversation[] }>("/api/v1/conversations")
-      .then((res) => {
-        if (!active) return;
-        setConversations(res.items);
-        if (res.items.length > 0) {
-          setSelectedId((prev) => prev || res.items[0].id);
-        }
-      })
-      .catch(() => {
-        // Keep empty state if API unreachable
-      });
+
+    async function loadInbox() {
+      const waResult = await apiRequest<{
+        data: Array<{ id: string; name: string; status: string }>;
+      }>("/api/whatsapp/accounts")
+        .then(async (accRes) => {
+          const accounts = accRes.data || [];
+          const target =
+            accounts.find((a) => a.status === "CONNECTED") || accounts[0];
+          if (!target) return { accountId: null, items: [] as CrmConversation[] };
+
+          const [chatsRes, msgsRes] = await Promise.all([
+            apiRequest<{
+              data: Array<{
+                id: string;
+                remoteJid: string;
+                lastMessageAt: string | null;
+                unreadCount: number;
+              }>;
+            }>(`/api/whatsapp/accounts/${target.id}/chats`).catch(() => ({ data: [] })),
+            apiRequest<{
+              data: Array<{
+                id: string;
+                remoteJid: string;
+                direction: "inbound" | "outbound";
+                content: string | null;
+                timestamp: string;
+              }>;
+            }>(`/api/whatsapp/accounts/${target.id}/messages`).catch(() => ({ data: [] })),
+          ]);
+
+          const normalizePhone = (jid: string) => jid.replace(/:\d+@.*|@.*/, "");
+
+          const msgsByPhone = new Map<string, ThreadMessage[]>();
+          for (const m of msgsRes.data || []) {
+            const phone = normalizePhone(m.remoteJid);
+            const list = msgsByPhone.get(phone) || [];
+            if (!list.some((x) => x.id === m.id)) {
+              list.push({
+                id: m.id,
+                kind: m.direction === "outbound" ? "outgoing" : "incoming",
+                text: m.content || "",
+                time: new Date(m.timestamp).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                }),
+              });
+            }
+            msgsByPhone.set(phone, list);
+          }
+
+          const seenPhones = new Set<string>();
+          const waConvs: CrmConversation[] = [];
+          for (const chat of chatsRes.data || []) {
+            const phone = normalizePhone(chat.remoteJid);
+            if (seenPhones.has(phone)) continue;
+            seenPhones.add(phone);
+            const thread = msgsByPhone.get(phone) || [];
+            const lastMsg = thread[thread.length - 1];
+            waConvs.push({
+              id: `wa:${phone}@s.whatsapp.net`,
+              contactId: phone,
+              name: phone,
+              initials: phone.slice(-2).toUpperCase() || "WA",
+              role: "Customer",
+              phone,
+              email: "",
+              location: "WhatsApp",
+              company: target.name,
+              lastMessage: lastMsg?.text || "No messages yet",
+              time: chat.lastMessageAt
+                ? new Date(chat.lastMessageAt).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : "",
+              unread: chat.unreadCount || 0,
+              status: "online",
+              inboxStatus: "Open",
+              assignedTo: "Alex Rivera",
+              tags: ["WhatsApp"],
+              dealSize: "$0",
+              probability: "0%",
+              stage: "Active",
+              messages: thread,
+            });
+          }
+
+          return { accountId: target.id, items: waConvs };
+        })
+        .catch(() => ({ accountId: null, items: [] as CrmConversation[] }));
+
+      if (!active) return;
+      setConnectedAccountId(waResult.accountId);
+      setConnectionStatus(waResult.accountId ? "CONNECTED" : "DISCONNECTED");
+      setConversations(waResult.items);
+      if (waResult.items.length > 0) {
+        setSelectedId((prev) => prev || waResult.items[0].id);
+      }
+      setLoading(false);
+    }
+
+    void loadInbox();
     return () => {
       active = false;
     };
   }, []);
 
+  useWhatsAppRealtime({
+    onMessage: (payload) => {
+      if (!connectedAccountId || payload.accountId !== connectedAccountId) return;
+      const phone = payload.message.remoteJid.replace(/:\d+@.*|@.*/, "");
+      const convId = `wa:${phone}@s.whatsapp.net`;
+      const newMsg: ThreadMessage = {
+        id: payload.message.id,
+        kind: payload.message.direction === "outbound" ? "outgoing" : "incoming",
+        text: payload.message.content || "",
+        time: new Date(payload.message.timestamp).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+      };
+      setConversations((prev) => {
+        const exists = prev.some((c) => c.id === convId);
+        if (!exists) {
+          return [
+            {
+              id: convId,
+              contactId: phone,
+              name: phone,
+              initials: phone.slice(-2).toUpperCase() || "WA",
+              role: "Customer",
+              phone,
+              email: "",
+              location: "WhatsApp",
+              company: "WhatsApp",
+              lastMessage: newMsg.text || "",
+              time: newMsg.time,
+              unread: payload.message.direction === "inbound" ? 1 : 0,
+              status: "online",
+              inboxStatus: "Open",
+              assignedTo: "Alex Rivera",
+              tags: ["WhatsApp"],
+              dealSize: "$0",
+              probability: "0%",
+              stage: "Active",
+              messages: [newMsg],
+            },
+            ...prev,
+          ];
+        }
+        return prev.map((c) =>
+          c.id === convId
+            ? {
+                ...c,
+                messages: c.messages.some((m) => m.id === newMsg.id)
+                  ? c.messages
+                  : [...c.messages, newMsg],
+                lastMessage: newMsg.text || c.lastMessage,
+                time: newMsg.time,
+              }
+            : c,
+        );
+      });
+    },
+  });
+
   const visibleConversations = conversations.filter((conv) => {
     const matchesTab =
-      activeFilter === "All (24)" ||
-      (activeFilter === "My (8)" && conv.assignedTo !== "Unassigned") ||
+      activeFilter === "All" ||
+      (activeFilter === "My" && conv.assignedTo !== "Unassigned") ||
       (activeFilter === "Unassigned" && conv.assignedTo === "Unassigned") ||
       conv.inboxStatus === activeFilter;
 
@@ -94,7 +250,40 @@ export default function SharedInboxPage() {
     if (!trimmed || sending) return;
 
     setSending(true);
+    setSendError(null);
     try {
+      if (activeConv.id.startsWith("wa:") && connectedAccountId && !isPrivateNoteMode) {
+        const jid = activeConv.id.slice(3);
+        const res = await apiRequest<{
+          data: { id: string; content: string | null; timestamp: string };
+        }>(`/api/whatsapp/accounts/${connectedAccountId}/messages`, {
+          method: "POST",
+          body: JSON.stringify({ to: jid, text: trimmed }),
+        });
+        const newMsg: ThreadMessage = {
+          id: res.data.id,
+          kind: "outgoing",
+          text: res.data.content || trimmed,
+          time: "Just now",
+        };
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === activeConv.id
+              ? {
+                  ...c,
+                  messages: c.messages.some((m) => m.id === newMsg.id)
+                    ? c.messages
+                    : [...c.messages, newMsg],
+                  lastMessage: trimmed,
+                  time: "Just now",
+                }
+              : c,
+          ),
+        );
+        setDraft("");
+        return;
+      }
+
       const kind = isPrivateNoteMode ? "note" : "outgoing";
       const res = await apiRequest<{ item: ThreadMessage }>(
         `/api/v1/conversations/${activeConv.id}/messages`,
@@ -143,16 +332,16 @@ export default function SharedInboxPage() {
       searchValue={searchQuery}
       onSearchChange={setSearchQuery}
     >
-      <div className="flex-1 flex h-[calc(100dvh-4rem)] overflow-hidden w-full min-w-0">
+      <div className="flex-1 flex h-[calc(100dvh-4rem)] overflow-hidden w-full min-w-0 bg-[#090D16]">
         {/* Column 1: Inbox Navigation & Conversation List */}
         <section
           className={cn(
-            "w-full md:w-80 border-e border-border flex flex-col bg-surface shrink-0",
+            "w-full md:w-80 border-e border-white/[0.06] flex flex-col bg-[#0E1525] shrink-0",
             mobileShowThread ? "hidden md:flex" : "flex",
           )}
         >
-          <div className="p-4 border-b border-border">
-            <div className="flex space-x-1 overflow-x-auto pb-1 text-[12px] leading-4 font-medium">
+          <div className="p-3 border-b border-white/[0.06]">
+            <div className="flex items-center gap-1 text-[12px] leading-4 font-medium overflow-hidden">
               {FILTER_TABS.map((tab) => (
                 <button
                   key={tab}
@@ -380,7 +569,7 @@ export default function SharedInboxPage() {
 
                 if (msg.kind === "outgoing") {
                   return (
-                    <div key={msg.id} className="space-y-4">
+                    <div key={`${msg.id}-${index}`} className="space-y-4">
                       {index === 3 && (
                         <div className="flex items-center my-4">
                           <div className="flex-1 border-t border-error/40" />
@@ -423,14 +612,6 @@ export default function SharedInboxPage() {
                 );
               })}
 
-              <div className="flex items-center space-x-2 text-secondary-text text-[13px] italic ps-10">
-                <div className="flex space-x-1 py-1">
-                  <div className="w-2 h-2 bg-secondary-text rounded-full animate-bounce" />
-                  <div className="w-2 h-2 bg-secondary-text rounded-full animate-bounce delay-100" />
-                  <div className="w-2 h-2 bg-secondary-text rounded-full animate-bounce delay-200" />
-                </div>
-                <span>{activeConv.name.split(" ")[0]} is typing...</span>
-              </div>
             </div>
 
             <div className="p-4 bg-surface border-t border-border">
@@ -505,7 +686,9 @@ export default function SharedInboxPage() {
           </section>
         ) : (
           <div className="flex-1 flex items-center justify-center text-secondary-text text-[14px]">
-            Loading conversations...
+            {loading
+              ? "Loading conversations..."
+              : "No conversations yet. Send or receive a WhatsApp message to see it here."}
           </div>
         )}
 

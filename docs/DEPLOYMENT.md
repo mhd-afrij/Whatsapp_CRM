@@ -4,8 +4,8 @@ This project deploys as two separate persistent **Render Web Services** from the
 
 ## 1. Architecture Overview
 - **Frontend (`frontend/`, `@whatsapp-crm/web`):** Next.js Web Service on Render.
-- **Backend (`backend/`, `@whatsapp-crm/server`):** Persistent Node.js + Express + Socket.IO + WhatsApp Web.js Web Service on Render.
-- **Database:** Supabase PostgreSQL (`supabase/migrations/001_crm_schema.sql`).
+- **Backend (`backend/`, `@whatsapp-crm/server`):** Persistent Node.js + Express + Socket.IO + WhatsApp (Baileys) Web Service on Render. **Run exactly one instance** (see `docs/WHATSAPP.md`).
+- **Database:** Supabase PostgreSQL (`supabase/migrations/001_crm_schema.sql`, then `002_whatsapp_baileys.sql`).
 
 ## 2. Render Service Configuration
 
@@ -49,8 +49,10 @@ This project deploys as two separate persistent **Render Web Services** from the
 - `PORT` — Provided automatically by Render
 - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `SUPABASE_JWKS_URL`, `SUPABASE_DB_URL`
 - `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`
-- `WHATSAPP_SESSION_ENCRYPTION_KEY`
+- `WHATSAPP_SESSION_ENCRYPTION_KEY` — 64 hexadecimal characters (32 bytes). Generate with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. Required; the backend refuses to start in production without it.
 - `SOCKET_IO_CORS_ORIGIN` — Public URL of the Render Frontend service
+
+WhatsApp sessions are stored encrypted in Supabase, so `SUPABASE_URL` and `SUPABASE_SECRET_KEY` are also required in production. Keep the backend scaled to **one** instance: no horizontal scaling or rolling overlap, or two servers will fight over the same WhatsApp sessions.
 
 ## 4. GitHub Actions & Secrets Setup
 1. In Render Dashboard → Service → **Settings** → **Deploy Hook**, copy the deploy hook URLs for both services.

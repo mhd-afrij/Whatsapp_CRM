@@ -40,7 +40,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { label: "Overview", href: "/", icon: LayoutDashboard },
-  { label: "Shared Inbox", href: "/inbox", icon: Inbox, badge: "14" },
+  { label: "Shared Inbox", href: "/inbox", icon: Inbox },
   { label: "Contacts", href: "/contacts", icon: Contact },
   { label: "Leads & Pipeline", href: "/pipeline", icon: TrendingUp },
   { label: "Tasks & Calendar", href: "/tasks", icon: Calendar },
