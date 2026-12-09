@@ -2,8 +2,10 @@ import { Router, type Request, type Response } from "express";
 import { notificationPrefsService } from "./notification-prefs.service";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
 import { getErrorDetails } from "../auth/errors";
+import { apiRateLimiter } from "../../middleware/rate-limit";
 
 const prefsRouter = Router();
+prefsRouter.use(apiRateLimiter);
 
 // GET /api/v1/notification-prefs - get user notification preferences
 prefsRouter.get(

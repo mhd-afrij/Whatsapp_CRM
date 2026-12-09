@@ -2,8 +2,10 @@ import { Router, type Request, type Response } from "express";
 import { settingsService } from "./settings.service";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
 import { getErrorDetails } from "../auth/errors";
+import { apiRateLimiter } from "../../middleware/rate-limit";
 
 const settingsRouter = Router();
+settingsRouter.use(apiRateLimiter);
 
 // GET /api/v1/settings - get all workspace settings
 settingsRouter.get(

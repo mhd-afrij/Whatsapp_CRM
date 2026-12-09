@@ -1,8 +1,10 @@
 import { Router, type Request, type Response } from "express";
 import { auditService } from "./audit.service";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
+import { apiRateLimiter } from "../../middleware/rate-limit";
 
 const auditRouter = Router();
+auditRouter.use(apiRateLimiter);
 
 // GET /api/v1/audit-logs - list audit logs
 auditRouter.get(

@@ -2,8 +2,10 @@ import { Router, type Request, type Response } from "express";
 import { conversationsService } from "./conversations.service";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
 import { getErrorDetails } from "../auth/errors";
+import { apiRateLimiter } from "../../middleware/rate-limit";
 
 const conversationsRouter = Router();
+conversationsRouter.use(apiRateLimiter);
 
 // GET /api/v1/conversations - list conversations with filters
 conversationsRouter.get(
