@@ -1,243 +1,290 @@
 import { Router, type Request, type Response } from "express";
+import { crmService } from "./crm.service";
+import { requireAuth, requirePermission } from "../auth/auth.middleware";
 import { z } from "zod";
-import {
-  createContactSchema,
-  createLeadSchema,
-  createMessageSchema,
-  createSegmentSchema,
-  createTagSchema,
-  createTaskSchema,
-  updateLeadSchema,
-  updateTaskSchema,
-} from "@whatsapp-crm/shared";
 
-import { crmRepository } from "../../db/crm.repository";
+const crmRouter = Router();
 
-const claimSchema = z.object({ agentName: z.string().trim().min(1) });
+// POST /api/v1/customers - create customer from contact
+crmRouter.post(
+  "/customers",
+  requireAuth,
+  requirePermission("crm.lead.edit"),
+  async (request: Request, response: Response) => {
+    const { contactId } = request.body;
+    const userId = (request as any).auth?.user?.id;
 
-type Handler = (request: Request, response: Response) => Promise<void>;
+    if (!contactId) {
+      response.status(400).json({
+        error: { code: "bad_request", message: "contactId required" },
+      });
+      return;
+    }
 
-const route =
-  (handler: Handler) =>
-  (request: Request, response: Response): void => {
-    handler(request, response).catch((error: unknown) => {
-      console.error(
-        "CRM request failed",
-        error instanceof Error ? error.message : String(error),
+    try {
+      const customer = await crmService.createCustomerFromContact(
+        contactId,
+        userId!,
       );
-      response.status(500).json({ error: "Internal server error" });
-    });
-  };
-
-function parse<T>(
-  schema: z.ZodType<T>,
-  value: unknown,
-  response: Response,
-): T | null {
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) {
-    response.status(400).json({ error: "Invalid request body" });
-    return null;
+      response.status(201).json({ data: customer });
+    } catch (err: any) {
+      response.status(err.statusCode || 500).json({
+        error: { code: err.code || "internal_error", message: err.message },
+      });
+    }
   }
-  return parsed.data;
-}
+);
 
-export const crmRouter = Router();
-
+// GET /api/v1/customers - list customers
 crmRouter.get(
-  "/overview",
-  route(async (_request, response) => {
-    response.json(await crmRepository.getOverview());
-  }),
-);
-
-crmRouter.get(
-  "/contacts",
-  route(async (_request, response) => {
-    response.json({ items: await crmRepository.listContacts() });
-  }),
-);
-
-crmRouter.post(
-  "/contacts",
-  route(async (request, response) => {
-    const input = parse(createContactSchema, request.body, response);
-    if (!input) return;
-    response.status(201).json({ item: await crmRepository.createContact(input) });
-  }),
-);
-
-crmRouter.delete(
-  "/contacts/:id",
-  route(async (request, response) => {
-    const deleted = await crmRepository.deleteContact(String(request.params.id));
-    response.status(deleted ? 200 : 404).json({ ok: deleted });
-  }),
-);
-
-crmRouter.get(
-  "/conversations",
-  route(async (_request, response) => {
-    response.json({ items: await crmRepository.listConversations() });
-  }),
-);
-
-crmRouter.post(
-  "/conversations/:id/messages",
-  route(async (request, response) => {
-    const input = parse(createMessageSchema, request.body, response);
-    if (!input) return;
-    const message = await crmRepository.addMessage(String(request.params.id), {
-      kind: input.kind,
-      text: input.text,
-      author: "Alex Rivera",
-    });
-    if (!message) {
-      response.status(404).json({ error: "Conversation not found" });
-      return;
+  "/customers",
+  requireAuth,
+  requirePermission("crm.lead.edit"),
+  async (request: Request, response: Response) => {
+    try {
+      const customers = await crmService.listCustomers();
+      response.json({ data: customers });
+    } catch (err) {
+      response.status(500).json({
+        error: { code: "internal_error", message: "Failed to fetch customers" },
+      });
     }
-    response.status(201).json({ item: message });
-  }),
+  }
 );
 
-crmRouter.patch(
-  "/conversations/:id/claim",
-  route(async (request, response) => {
-    const input = parse(claimSchema, request.body, response);
-    if (!input) return;
-    const conversation = await crmRepository.claimConversation(
-      String(request.params.id),
-      input.agentName,
-    );
-    if (!conversation) {
-      response.status(404).json({ error: "Conversation not found" });
-      return;
+// GET /api/v1/customers/:id - get customer
+crmRouter.get(
+  "/customers/:id",
+  requireAuth,
+  requirePermission("crm.lead.edit"),
+  async (request: Request, response: Response) => {
+    const { id } = request.params;
+    const userId = (request as any).auth?.user?.id;
+    const role = (request as any).auth?.role?.name;
+
+    try {
+      const customer = await crmService.getCustomer(String(id), userId, role);
+      response.json({ data: customer });
+    } catch (err: any) {
+      response.status(err.statusCode || 500).json({
+        error: { code: err.code || "internal_error", message: err.message },
+      });
     }
-    response.json({ item: conversation });
-  }),
+  }
 );
 
+// GET /api/v1/leads - list leads
 crmRouter.get(
   "/leads",
-  route(async (_request, response) => {
-    response.json({ items: await crmRepository.listLeads() });
-  }),
+  requireAuth,
+  requirePermission("crm.lead.edit"),
+  async (request: Request, response: Response) => {
+    const { stage, tag, owner, cursor } = request.query;
+    try {
+      const leads = await crmService.listLeads(
+        stage as string,
+        tag as string,
+        owner as string,
+        cursor as string,
+      );
+      response.json({ data: leads });
+    } catch (err) {
+      response.status(500).json({
+        error: { code: "internal_error", message: "Failed to fetch leads" },
+      });
+    }
+  }
 );
 
+// POST /api/v1/leads - create lead
 crmRouter.post(
   "/leads",
-  route(async (request, response) => {
-    const input = parse(createLeadSchema, request.body, response);
-    if (!input) return;
-    response.status(201).json({ item: await crmRepository.createLead(input) });
-  }),
+  requireAuth,
+  requirePermission("crm.lead.edit"),
+  async (request: Request, response: Response) => {
+    const body = request.body;
+    const userId = (request as any).auth?.user?.id;
+
+    // Schema validation
+    const result = z.object({
+      title: z.string().trim().min(1),
+      company: z.string().trim().min(1),
+      stage: z.enum(["New", "Contacted", "Qualified", "Proposal Sent", "Negotiation", "Won", "Lost"]),
+      value: z.string().trim().default("$0 / yr"),
+      priority: z.enum(["High Priority", "Medium", "Normal", "Closed Won", "Closed Lost"]).default("Normal"),
+      tag: z.string().trim().default("SMB"),
+      owner: z.string().trim().default(userId),
+      expectedClose: z.string().trim().default("Next Month"),
+      conversationId: z.string().optional(),
+    }).safeParse(body);
+
+    if (!result.success) {
+      response.status(400).json({
+        error: { code: "validation_error", message: result.error.format() },
+      });
+      return;
+    }
+
+    try {
+      const lead = await crmService.createLead(
+        result.data.title,
+        result.data.company,
+        result.data.stage,
+        result.data.value,
+        result.data.priority,
+        result.data.tag,
+        result.data.owner,
+        result.data.conversationId ?? "",
+      );
+      response.status(201).json({ data: lead });
+    } catch (err: any) {
+      response.status(err.statusCode || 500).json({
+        error: { code: err.code || "internal_error", message: err.message },
+      });
+    }
+  }
 );
 
+// PATCH /api/v1/leads/:id - update lead
 crmRouter.patch(
   "/leads/:id",
-  route(async (request, response) => {
-    const input = parse(updateLeadSchema, request.body, response);
-    if (!input) return;
-    const lead = await crmRepository.updateLeadStage(String(request.params.id), {
-      ...(input.stage ? { stage: input.stage } : {}),
-      ...(input.priority ? { priority: input.priority } : {}),
-    });
-    if (!lead) {
-      response.status(404).json({ error: "Lead not found" });
+  requireAuth,
+  requirePermission("crm.lead.edit"),
+  async (request: Request, response: Response) => {
+    const { id } = request.params;
+    const updates = request.body;
+    const userId = (request as any).auth?.user?.id;
+    const role = (request as any).auth?.role?.name;
+
+    try {
+      const updated = await crmService.updateLead(String(id), updates, userId, role);
+      response.json({ data: updated });
+    } catch (err: any) {
+      response.status(err.statusCode || 500).json({
+        error: { code: err.code || "internal_error", message: err.message },
+      });
+    }
+  }
+);
+
+// POST /api/v1/leads/:id/move - move lead to another stage
+crmRouter.post(
+  "/leads/:id/move",
+  requireAuth,
+  requirePermission("crm.lead.edit"),
+  async (request: Request, response: Response) => {
+    const { id } = request.params;
+    const { stageId } = request.body;
+    const userId = (request as any).auth?.user?.id;
+    const role = (request as any).auth?.role?.name;
+
+    if (!stageId) {
+      response.status(400).json({
+        error: { code: "bad_request", message: "stageId required" },
+      });
       return;
     }
-    response.json({ item: lead });
-  }),
+
+    try {
+      const moved = await crmService.moveLeadStage(String(id), stageId as any, userId);
+      response.json({ data: moved });
+    } catch (err: any) {
+      response.status(err.statusCode || 500).json({
+        error: { code: err.code || "internal_error", message: err.message },
+      });
+    }
+  }
 );
 
+// GET /api/v1/pipeline/stages - list pipeline stages
 crmRouter.get(
-  "/tasks",
-  route(async (_request, response) => {
-    response.json({ items: await crmRepository.listTasks() });
-  }),
+  "/pipeline/stages",
+  requireAuth,
+  requirePermission("crm.lead.edit"),
+  async (request: Request, response: Response) => {
+    try {
+      const stages = await crmService.listPipelineStages();
+      response.json({ data: stages });
+    } catch (err) {
+      response.status(500).json({
+        error: { code: "internal_error", message: "Failed to fetch pipeline stages" },
+      });
+    }
+  }
 );
 
-crmRouter.post(
-  "/tasks",
-  route(async (request, response) => {
-    const input = parse(createTaskSchema, request.body, response);
-    if (!input) return;
-    response.status(201).json({ item: await crmRepository.createTask(input) });
-  }),
-);
-
+// PATCH /api/v1/pipeline/stages/reorder - reorder pipeline stages
 crmRouter.patch(
-  "/tasks/:id",
-  route(async (request, response) => {
-    const input = parse(updateTaskSchema, request.body, response);
-    if (!input) return;
-    const task = await crmRepository.updateTask(String(request.params.id), {
-      ...(typeof input.completed === "boolean"
-        ? { completed: input.completed }
-        : {}),
-      ...(input.priority ? { priority: input.priority } : {}),
-    });
-    if (!task) {
-      response.status(404).json({ error: "Task not found" });
+  "/pipeline/stages/reorder",
+  requireAuth,
+  requirePermission("crm.lead.manage"),
+  async (request: Request, response: Response) => {
+    const { stageIds } = request.body;
+    const userId = (request as any).auth?.user?.id;
+
+    if (!stageIds || !Array.isArray(stageIds)) {
+      response.status(400).json({
+        error: { code: "bad_request", message: "stageIds array required" },
+      });
       return;
     }
-    response.json({ item: task });
-  }),
+
+    try {
+      const reordered = await crmService.reorderPipelineStages(stageIds, userId);
+      response.json({ data: reordered });
+    } catch (err: any) {
+      response.status(err.statusCode || 500).json({
+        error: { code: err.code || "internal_error", message: err.message },
+      });
+    }
+  }
 );
 
+// GET /api/v1/custom-fields - list custom fields
 crmRouter.get(
-  "/tags",
-  route(async (_request, response) => {
-    response.json({ items: await crmRepository.listTags() });
-  }),
+  "/custom-fields",
+  requireAuth,
+  requirePermission("crm.lead.edit"),
+  async (request: Request, response: Response) => {
+    try {
+      const fields = await crmService.listCustomFields();
+      response.json({ data: fields });
+    } catch (err) {
+      response.status(500).json({
+        error: { code: "internal_error", message: "Failed to fetch custom fields" },
+      });
+    }
+  }
 );
 
+// POST /api/v1/custom-fields - create custom field
 crmRouter.post(
-  "/tags",
-  route(async (request, response) => {
-    const input = parse(createTagSchema, request.body, response);
-    if (!input) return;
-    response.status(201).json({ item: await crmRepository.createTag(input) });
-  }),
+  "/custom-fields",
+  requireAuth,
+  requirePermission("crm.lead.manage"),
+  async (request: Request, response: Response) => {
+    const { name, type, required } = request.body;
+
+    if (!name) {
+      response.status(400).json({
+        error: { code: "bad_request", message: "field name required" },
+      });
+      return;
+    }
+
+    try {
+      const field = await crmService.createCustomField(
+        name,
+        type as "text" | "number" | "date" | "dropdown",
+        required,
+      );
+      response.status(201).json({ data: field });
+    } catch (err: any) {
+      response.status(err.statusCode || 500).json({
+        error: { code: err.code || "internal_error", message: err.message },
+      });
+    }
+  }
 );
 
-crmRouter.delete(
-  "/tags/:id",
-  route(async (request, response) => {
-    const deleted = await crmRepository.deleteTag(String(request.params.id));
-    response.status(deleted ? 200 : 404).json({ ok: deleted });
-  }),
-);
-
-crmRouter.get(
-  "/segments",
-  route(async (_request, response) => {
-    response.json({ items: await crmRepository.listSegments() });
-  }),
-);
-
-crmRouter.post(
-  "/segments",
-  route(async (request, response) => {
-    const input = parse(createSegmentSchema, request.body, response);
-    if (!input) return;
-    response
-      .status(201)
-      .json({ item: await crmRepository.createSegment(input) });
-  }),
-);
-
-crmRouter.delete(
-  "/segments/:id",
-  route(async (request, response) => {
-    const deleted = await crmRepository.deleteSegment(String(request.params.id));
-    response.status(deleted ? 200 : 404).json({ ok: deleted });
-  }),
-);
-
-crmRouter.get(
-  "/audit-logs",
-  route(async (_request, response) => {
-    response.json({ items: await crmRepository.listAuditLogs() });
-  }),
-);
+export { crmRouter };

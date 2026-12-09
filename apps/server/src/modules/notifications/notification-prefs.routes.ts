@@ -1,0 +1,63 @@
+import { Router, type Request, type Response } from "express";
+import { notificationPrefsService } from "./notification-prefs.service";
+import { requireAuth, requirePermission } from "../auth/auth.middleware";
+
+const prefsRouter = Router();
+
+// GET /api/v1/notification-prefs - get user notification preferences
+prefsRouter.get(
+  "/",
+  requireAuth,
+  requirePermission("settings.view"),
+  async (request: Request, response: Response) => {
+    const userId = (request as any).auth?.user?.id;
+
+    if (!userId) {
+      response.status(401).json({
+        error: { code: "unauthenticated", message: "User ID required" },
+      });
+      return;
+    }
+
+    try {
+      const prefs = await notificationPrefsService.getUserPrefs(userId);
+      response.json({ data: prefs });
+    } catch (err) {
+      response.status(500).json({
+        error: { code: "internal_error", message: "Failed to fetch notification preferences" },
+      });
+    }
+  }
+);
+
+// PUT /api/v1/notification-prefs - update user notification preferences
+prefsRouter.put(
+  "/",
+  requireAuth,
+  requirePermission("settings.manage"),
+  async (request: Request, response: Response) => {
+    const userId = (request as any).auth?.user?.id;
+    const prefs = request.body;
+
+    if (!userId || !Array.isArray(prefs)) {
+      response.status(400).json({
+        error: { code: "bad_request", message: "userId and prefs array required" },
+      });
+      return;
+    }
+
+    try {
+      const updated = await notificationPrefsService.updateUserPrefs(
+        userId,
+        prefs
+      );
+      response.json({ data: updated });
+    } catch (err: any) {
+      response.status(err.statusCode || 500).json({
+        error: { code: err.code || "internal_error", message: err.message },
+      });
+    }
+  }
+);
+
+export { prefsRouter };
