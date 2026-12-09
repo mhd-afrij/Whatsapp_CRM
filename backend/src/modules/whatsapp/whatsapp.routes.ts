@@ -1,7 +1,9 @@
 import { Router, Request, Response } from "express";
 import { whatsAppService } from "./whatsapp.service";
+import { apiRateLimiter } from "../../middleware/rate-limit";
 
 const router = Router();
+router.use(apiRateLimiter);
 
 // Get connection status
 router.get("/status", (_request: Request, response: Response) => {

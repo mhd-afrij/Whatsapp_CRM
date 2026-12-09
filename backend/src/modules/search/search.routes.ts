@@ -1,8 +1,10 @@
 import { Router, type Request, type Response } from "express";
 import { searchService, type SearchType } from "./search.service";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
+import { apiRateLimiter } from "../../middleware/rate-limit";
 
 const searchRouter = Router();
+searchRouter.use(apiRateLimiter);
 
 // GET /api/v1/search - global search
 searchRouter.get(
@@ -19,8 +21,8 @@ searchRouter.get(
       return;
     }
 
-    const userId = (request as any).auth?.user?.id;
-    const userRole = (request as any).auth?.role?.name;
+    const userId = request.auth?.user.id;
+    const userRole = request.auth?.role.name;
 
     const typeArray: SearchType[] = Array.isArray(types)
       ? (types as SearchType[])
@@ -36,7 +38,7 @@ searchRouter.get(
         userRole!
       );
       response.json({ data: results });
-    } catch (err) {
+    } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Search failed" },
       });

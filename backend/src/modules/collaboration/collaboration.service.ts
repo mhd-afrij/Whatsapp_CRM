@@ -1,6 +1,5 @@
-import { repositories } from "../../data";
+import { database } from "../../data";
 import { AppError } from "../auth/errors";
-import { requirePermission } from "../auth/auth.middleware";
 
 export type TaskStatus = "pending" | "completed" | "reopened";
 export type TaskPriority = "Urgent" | "High" | "Medium" | "Low";
@@ -42,7 +41,7 @@ export class CollaborationService {
     authorId: string
   ) {
     // Internal notes use a distinct type and code path; the send service rejects any note ID
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("notes")
       .insert({
         entity_type: entityType,
@@ -65,7 +64,7 @@ export class CollaborationService {
     entityType: "conversation" | "customer" | "lead" | "contact",
     entityId: string
   ) {
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("notes")
       .select("*")
       .eq("entity_type", entityType)
@@ -73,12 +72,12 @@ export class CollaborationService {
       .order("created_at", { ascending: false });
 
     if (error) throw error;
-    return data as Note[];
+    return data as unknown as Note[];
   }
 
   async deleteNote(noteId: string, authorId: string) {
     // Only the author can delete their own notes
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("notes")
       .delete()
       .eq("id", noteId)
@@ -106,7 +105,7 @@ export class CollaborationService {
     dueAt: Date,
     priority: TaskPriority = "Medium"
   ) {
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("tasks")
       .insert({
         title,
@@ -132,7 +131,7 @@ export class CollaborationService {
     filters: { status?: TaskStatus; assignee?: string; cursor?: string } = {}
   ) {
     const { status, assignee, cursor } = filters;
-    let query = (repositories as any)?.db.from("tasks").select("*");
+    let query = database.db.from("tasks").select("*");
 
     if (status) {
       query = query.eq("status", status);
@@ -149,11 +148,11 @@ export class CollaborationService {
     const { data, error } = await query.order("due_at", { ascending: true });
 
     if (error) throw error;
-    return data as Task[];
+    return data as unknown as Task[];
   }
 
   async completeTask(taskId: string, userId: string) {
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("tasks")
       .update({
         status: "completed",
@@ -177,7 +176,7 @@ export class CollaborationService {
   }
 
   async reopenTask(taskId: string) {
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("tasks")
       .update({
         status: "pending",
@@ -201,17 +200,21 @@ export class CollaborationService {
 
   async createTag(name: string, color?: string) {
     // Check if tag already exists
-    const existing = await (repositories as any)?.db
+    const { data: existing, error: existingError } = await database.db
       .from("tags")
       .select("*")
       .eq("name", name)
       .single();
 
+    if (existingError && existingError.code !== "PGRST116") {
+      throw existingError;
+    }
+
     if (existing) {
       throw new AppError(409, "tag_exists", "Tag already exists");
     }
 
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("tags")
       .insert({ name, color: color || "#16A34A", contacts_count: 0, conversations_count: 0 })
       .select()
@@ -226,34 +229,35 @@ export class CollaborationService {
   }
 
   async getTags() {
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("tags")
       .select("*");
 
     if (error) throw error;
-    return data as Tag[];
+    return data as unknown as Tag[];
   }
 
-  async mergeTags(sourceTagId: string, targetTagId: string, byUserId: string) {
+  async mergeTags(sourceTagId: string, targetTagId: string, _byUserId: string) {
     // Audited and cannot be undone; UI confirms it
     // Re-point entity_tags, deduplicate, then delete source tag in one transaction
 
     // Get all entity assignments for source tag
-    const sourceEntities = await (repositories as any)?.db
+    const { data: sourceEntities, error } = await database.db
       .from("entity_tags")
       .select("entity_id")
       .eq("tag_id", sourceTagId);
 
-    // Re-point entity_tags to target tag
-    if (sourceEntities.length > 0) {
-      await (repositories as any)?.db
+    if (error) throw error;
+
+    if (sourceEntities && sourceEntities.length > 0) {
+      await database.db
         .from("entity_tags")
         .update({ tag_id: targetTagId })
         .eq("tag_id", sourceTagId);
     }
 
     // Delete the source tag
-    await (repositories as any)?.db.from("tags").delete().eq("id", sourceTagId);
+    await database.db.from("tags").delete().eq("id", sourceTagId);
 
     // Deduplicate: if target tag now has duplicate entries, clean up
     // Emit tag.merged event (audited, cannot be undone)
@@ -266,7 +270,7 @@ export class CollaborationService {
     entityType: "conversation" | "customer" | "lead" | "contact",
     entityId: string
   ) {
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("entity_tags")
       .select("tag_id")
       .eq("entity_type", entityType)
@@ -281,7 +285,7 @@ export class CollaborationService {
     entityId: string,
     tagId: string
   ) {
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("entity_tags")
       .insert({ entity_type: entityType, entity_id: entityId, tag_id: tagId })
       .select()
@@ -300,7 +304,7 @@ export class CollaborationService {
     entityId: string,
     tagId: string
   ) {
-    const { error } = await (repositories as any)?.db
+    const { error } = await database.db
       .from("entity_tags")
       .delete()
       .eq("entity_type", entityType)

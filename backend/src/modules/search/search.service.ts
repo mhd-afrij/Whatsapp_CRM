@@ -1,7 +1,4 @@
-import { repositories } from "../../data";
-import { AppError } from "../auth/errors";
-import { requirePermission } from "../auth/auth.middleware";
-import { z } from "zod";
+import { database } from "../../data";
 
 export type SearchType = "messages" | "customers" | "contacts";
 
@@ -31,19 +28,19 @@ export class SearchService {
 
     // Search messages (trigram on body)
     if (types.includes("messages")) {
-      const messageResults = await this.searchMessages(q, visibilityWhere, userId);
+      const messageResults = await this.searchMessages(q, visibilityWhere);
       results.push(...messageResults);
     }
 
     // Search customers (GIN on names, phones, emails)
     if (types.includes("customers")) {
-      const customerResults = await this.searchCustomers(q, visibilityWhere, userId);
+      const customerResults = await this.searchCustomers(q, visibilityWhere);
       results.push(...customerResults);
     }
 
     // Search contacts (GIN on names, phones, emails)
     if (types.includes("contacts")) {
-      const contactResults = await this.searchContacts(q, visibilityWhere, userId);
+      const contactResults = await this.searchContacts(q, visibilityWhere);
       results.push(...contactResults);
     }
 
@@ -67,11 +64,10 @@ export class SearchService {
 
   private async searchMessages(
     q: string,
-    visibilityWhere: string,
-    userId: string
+    visibilityWhere: string
   ) {
     // Use trigram similarity on body
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("crm_messages")
       .select("id, conversation_id, body, created_at, crm_conversations(assigned_to)")
       .textSearch("body", q, { threshold: 0.1 })
@@ -80,21 +76,23 @@ export class SearchService {
 
     if (error) throw error;
 
-    return (data || []).map((msg: any) => ({
-      id: msg.id,
-      type: "messages" as SearchType,
-      highlight: this.highlightText(msg.body, q),
-      preview: msg.body.substring(0, 100) + (msg.body.length > 100 ? "..." : ""),
-      score: 1, // simple scoring
-    }));
+    return (data || []).map((msg) => {
+      const body = String(msg.body ?? "");
+      return {
+        id: String(msg.id ?? ""),
+        type: "messages" as SearchType,
+        highlight: this.highlightText(body, q),
+        preview: body.substring(0, 100) + (body.length > 100 ? "..." : ""),
+        score: 1,
+      };
+    });
   }
 
   private async searchCustomers(
     q: string,
-    visibilityWhere: string,
-    userId: string
+    visibilityWhere: string
   ) {
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("customers")
       .select("id, name, email, phone, owner_id")
       .textSearch("name", q, { threshold: 0.1 })
@@ -104,21 +102,23 @@ export class SearchService {
 
     if (error) throw error;
 
-    return (data || []).map((c: any) => ({
-      id: c.id,
-      type: "customers" as SearchType,
-      highlight: this.highlightText(c.name, q),
-      preview: `${c.name} - ${c.phone || c.email}`,
-      score: 1,
-    }));
+    return (data || []).map((customer) => {
+      const name = String(customer.name ?? "");
+      return {
+        id: String(customer.id ?? ""),
+        type: "customers" as SearchType,
+        highlight: this.highlightText(name, q),
+        preview: `${name} - ${customer.phone || customer.email || ""}`,
+        score: 1,
+      };
+    });
   }
 
   private async searchContacts(
     q: string,
-    visibilityWhere: string,
-    userId: string
+    visibilityWhere: string
   ) {
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("crm_contacts")
       .select("id, name, phone, email, agent")
       .textSearch("name", q, { threshold: 0.1 })
@@ -128,13 +128,16 @@ export class SearchService {
 
     if (error) throw error;
 
-    return (data || []).map((c: any) => ({
-      id: c.id,
-      type: "contacts" as SearchType,
-      highlight: this.highlightText(c.name, q),
-      preview: `${c.name} - ${c.phone || c.email}`,
-      score: 1,
-    }));
+    return (data || []).map((contact) => {
+      const name = String(contact.name ?? "");
+      return {
+        id: String(contact.id ?? ""),
+        type: "contacts" as SearchType,
+        highlight: this.highlightText(name, q),
+        preview: `${name} - ${contact.phone || contact.email || ""}`,
+        score: 1,
+      };
+    });
   }
 
   private highlightText(text: string, query: string): string {

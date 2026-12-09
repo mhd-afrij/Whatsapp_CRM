@@ -1,6 +1,4 @@
-import { repositories } from "../../data";
-import { AppError } from "../auth/errors";
-import { requirePermission } from "../auth/auth.middleware";
+import { database } from "../../data";
 
 export class AuditService {
   async listLogs(filters: {
@@ -12,7 +10,7 @@ export class AuditService {
     cursor?: string;
   } = {}) {
     const { user, action, entity, dateFrom, dateTo, cursor } = filters;
-    let query = (repositories as any)?.db.from("audit_logs").select("*", { count: "Exact" });
+    let query = database.db?.from("audit_logs").select("*", { count: "exact" });
 
     if (user) {
       query = query.eq("actor_id", user);

@@ -1,6 +1,4 @@
-import { repositories } from "../../data";
-import { AppError } from "../auth/errors";
-import { requirePermission } from "../auth/auth.middleware";
+import { database } from "../../data";
 
 export type NotificationType =
   | "message.created"
@@ -22,7 +20,7 @@ export interface NotificationPrefs {
 
 export class NotificationPrefsService {
   async getUserPrefs(userId: string) {
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("notification_prefs")
       .select("*")
       .eq("user_id", userId);
@@ -31,15 +29,14 @@ export class NotificationPrefsService {
 
     if (!data || data.length === 0) {
       // Return default preferences - in_app for all, email for critical
-      const defaults: NotificationPrefs[] = [];
-      const criticalTypes: NotificationType[] = [
-        "system.alert",
-      ];
       // We'll return empty and let the UI show defaults
       return { data: [] as NotificationPrefs[], meta: { total: 0 } };
     }
 
-    return { data: data as NotificationPrefs[], meta: { total: data.length } };
+    return {
+      data: data as unknown as NotificationPrefs[],
+      meta: { total: data.length },
+    };
   }
 
   async updateUserPrefs(
@@ -50,7 +47,7 @@ export class NotificationPrefsService {
 
     for (const pref of prefs) {
       // Upsert: if exists, update; if not, create
-      const { data, error } = await (repositories as any)?.db
+      const { data, error } = await database.db
         .from("notification_prefs")
         .upsert(
           {
@@ -67,7 +64,7 @@ export class NotificationPrefsService {
         .single();
 
       if (error) throw error;
-      results.push(data as NotificationPrefs);
+      results.push(data as unknown as NotificationPrefs);
     }
 
     return results;
