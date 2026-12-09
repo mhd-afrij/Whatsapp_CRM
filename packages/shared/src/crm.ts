@@ -211,4 +211,8 @@ export interface OverviewData {
   pipelineConversion: string;
   webhookLatency: string;
   recentActivities: CrmAuditLog[];
+  newLeads: number;
+  activeLeads: number;
+  pendingFollowUps: number;
+  unreadConversations: number;
 }

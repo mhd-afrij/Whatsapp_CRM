@@ -119,6 +119,23 @@ create table if not exists public.crm_audit_logs (
   created_at timestamptz not null default now()
 );
 
+-- Media files table
+create table if not exists public.media_files (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references public.crm_users(id) on delete cascade,
+  sha256 text not null,
+  storage_path text not null,
+  mime text not null,
+  size int not null,
+  status text not null default 'pending' check (status in ('pending', 'ready', 'failed')),
+  attempts int not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- Link media to messages
+alter table public.crm_messages add column if not exists media_id uuid references public.media_files(id) on delete set null;
+
 -- The API talks to these tables with the secret key, which bypasses RLS.
 -- Enable RLS so the publishable key cannot read or write CRM data directly.
 alter table public.crm_users enable row level security;
@@ -130,6 +147,7 @@ alter table public.crm_tasks enable row level security;
 alter table public.crm_tags enable row level security;
 alter table public.crm_segments enable row level security;
 alter table public.crm_audit_logs enable row level security;
+alter table public.media_files enable row level security;
 
 -- Tables created through a direct Postgres connection do not inherit Supabase's
 -- default grants, so the API's service role must be granted explicitly.
@@ -142,5 +160,6 @@ grant select, insert, update, delete on
   public.crm_tasks,
   public.crm_tags,
   public.crm_segments,
-  public.crm_audit_logs
+  public.crm_audit_logs,
+  public.media_files
 to service_role;
