@@ -1,8 +1,7 @@
 import { z } from "zod";
-import { repositories } from "../../data";
+import { database } from "../../data";
 import { AppError } from "../auth/errors";
-import { requirePermission } from "../auth/auth.middleware";
-import { leadStageSchema, createLeadSchema, updateLeadSchema, createContactSchema } from "@whatsapp-crm/shared";
+import { leadStageSchema, createLeadSchema } from "@whatsapp-crm/shared";
 
 export type LeadStage = z.infer<typeof leadStageSchema>;
 export type LeadPriority = "High Priority" | "Medium" | "Normal" | "Closed Won" | "Closed Lost";
@@ -14,7 +13,7 @@ export interface Customer {
   email: string;
   phone: string;
   owner_id: string;
-  custom: Record<string, any>;
+  custom: Record<string, unknown>;
   deleted_at: Date | null;
 }
 
@@ -41,7 +40,7 @@ export interface PipelineStage {
 
 class CrmService {
   async listLeads(stage?: string, tag?: string, owner?: string, cursor?: string) {
-    let query = (repositories as any)?.db?.from("leads").select("*");
+    let query = database.db.from("leads").select("*");
 
     if (stage) {
       query = query.eq("stage", stage);
@@ -62,17 +61,18 @@ class CrmService {
     const { data, error } = await query.order("created_at", { ascending: false });
 
     if (error) throw error;
-    return data as Lead[];
+    return data as unknown as Lead[];
   }
 
-  async updateLead(leadId: string, updates: any, userId: string, userRole: string) {
+  async updateLead(leadId: string, updates: Record<string, unknown>, userId: string, userRole: string) {
     // Check permission: crm.lead.edit
-    const lead = await (repositories as any)?.db
+    const { data: lead, error: leadError } = await database.db
       .from("leads")
       .select("*")
       .eq("id", leadId)
       .single();
 
+    if (leadError) throw leadError;
     if (!lead) {
       throw new AppError(404, "lead_not_found", "Lead not found");
     }
@@ -83,7 +83,7 @@ class CrmService {
       throw new AppError(403, "forbidden", "You cannot update this lead");
     }
 
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("leads")
       .update(updates)
       .eq("id", leadId)
@@ -97,7 +97,7 @@ class CrmService {
   async createCustomerFromContact(contactId: string, ownerId: string) {
     // Create customer from contact, enforced by unique constraint on contact_id
     // Soft delete customers; keep their messages and conversations
-    const { data, error } = await (repositories as any)?.db
+    const { data } = await database.db
       ?.from("crm_contacts")
       .select("name, phone, email, role")
       .eq("id", contactId)
@@ -107,7 +107,7 @@ class CrmService {
       throw new AppError(404, "contact_not_found", "Contact not found");
     }
 
-    const { data: customer, error: customerError } = await (repositories as any)?.db
+    const { data: customer, error: customerError } = await database.db
       .from("customers")
       .insert({
         contact_id: contactId,
@@ -127,7 +127,7 @@ class CrmService {
 
   async listCustomers(filters: { tag?: string; owner?: string; cursor?: string } = {}) {
     const { tag, owner, cursor } = filters;
-    let query = (repositories as any)?.db?.from("customers").select("*");
+    let query = database.db.from("customers").select("*");
 
     if (tag) {
       query = query.eq("custom->>tag", tag);
@@ -144,13 +144,14 @@ class CrmService {
     const { data, error } = await query.order("created_at", { ascending: false });
 
     if (error) throw error;
-    return data as Customer[];
+    return data as unknown as Customer[];
   }
 
   async getCustomer(id: string, userId: string, userRole: string) {
-    const query = (repositories as any)?.db?.from("customers").select("*").eq("id", id);
-    const customer = await query.single();
+    const query = database.db.from("customers").select("*").eq("id", id);
+    const { data: customer, error } = await query.single();
 
+    if (error) throw error;
     if (!customer) {
       throw new AppError(404, "customer_not_found", "Customer not found");
     }
@@ -190,7 +191,7 @@ class CrmService {
       throw new AppError(400, "validation_error", JSON.stringify(result.error.format()));
     }
 
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("leads")
       .insert({
         title,
@@ -208,9 +209,12 @@ class CrmService {
       .single();
 
     if (error) throw error;
+    if (!data) {
+      throw new AppError(500, "lead_create_failed", "Failed to create lead");
+    }
 
     // Insert into lead_stage_history
-    await (repositories as any)?.db.from("lead_stage_history").insert({
+    await database.db.from("lead_stage_history").insert({
       lead_id: data.id,
       from_stage: null,
       to_stage: stage,
@@ -231,18 +235,19 @@ class CrmService {
     now = new Date()
   ) {
     // Transaction: update stage, insert history row, audit log, emit lead.moved
-    const lead = await (repositories as any)?.db
+    const { data: lead, error: leadError } = await database.db
       .from("leads")
       .select("*")
       .eq("id", leadId)
       .single();
 
+    if (leadError) throw leadError;
     if (!lead) {
       throw new AppError(404, "lead_not_found", "Lead not found");
     }
 
     // Update lead stage
-    const { data: updatedLead, error: updateError } = await (repositories as any)?.db
+    const { data: updatedLead, error: updateError } = await database.db
       .from("leads")
       .update({ stage: toStage })
       .eq("id", leadId)
@@ -252,7 +257,7 @@ class CrmService {
     if (updateError) throw updateError;
 
     // Insert into lead_stage_history
-    await (repositories as any)?.db.from("lead_stage_history").insert({
+    await database.db.from("lead_stage_history").insert({
       lead_id: leadId,
       from_stage: lead.stage,
       to_stage: toStage,
@@ -268,27 +273,27 @@ class CrmService {
   }
 
   async listPipelineStages() {
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("pipeline_stages")
       .select("*")
       .order("position", { ascending: true });
 
     if (error) throw error;
-    return data as PipelineStage[];
+    return data as unknown as PipelineStage[];
   }
 
   async reorderPipelineStages(
     stageIds: string[],
-    byUserId: string
+    _byUserId: string
   ) {
     // Validate: stages with leads cannot be deleted; archive or force move first
     for (const stageId of stageIds) {
-      const count = await (repositories as any)?.db
+      const { count } = await database.db
         .from("leads")
         .select("id", { count: "exact" })
         .eq("stage", stageId);
 
-      if (count > 0 && !["Won", "Lost"].includes(stageId)) {
+      if ((count ?? 0) > 0 && !["Won", "Lost"].includes(stageId)) {
         throw new AppError(
           400,
           "stage_has_leads",
@@ -299,7 +304,7 @@ class CrmService {
 
     // Update positions
     for (let i = 0; i < stageIds.length; i++) {
-      await (repositories as any)?.db
+      await database.db
         .from("pipeline_stages")
         .update({ position: i })
         .eq("id", stageIds[i]);
@@ -316,7 +321,7 @@ class CrmService {
     type: "text" | "number" | "date" | "dropdown",
     required = false,
   ) {
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("custom_field_defs")
       .insert({ name, type, required })
       .select()
@@ -327,7 +332,7 @@ class CrmService {
   }
 
   async listCustomFields() {
-    const { data, error } = await (repositories as any)?.db
+    const { data, error } = await database.db
       .from("custom_field_defs")
       .select("*");
 
@@ -337,21 +342,23 @@ class CrmService {
 
   async validateCustomFields(
     customerId: string,
-    fieldValues: Record<string, any>,
+    fieldValues: Record<string, unknown>,
   ) {
-    const fieldDefs = await (repositories as any)?.db
+    const { data: fieldDefs, error } = await database.db
       .from("custom_field_defs")
       .select("*");
+    if (error) throw error;
 
-    for (const def of fieldDefs) {
-      const value = fieldValues[def.name];
+    for (const def of fieldDefs ?? []) {
+      const name = String(def.name);
+      const value = fieldValues[name];
 
       // Check required fields
       if (def.required && (!value || value === "")) {
         throw new AppError(
           400,
           "missing_custom_field",
-          `Custom field "${def.name}" is required`,
+          `Custom field "${name}" is required`,
         );
       }
 
@@ -361,14 +368,14 @@ class CrmService {
           throw new AppError(
             400,
             "invalid_custom_field_type",
-            `Custom field "${def.name}" must be a number`,
+            `Custom field "${name}" must be a number`,
           );
         }
-        if (def.type === "date" && isNaN(Date.parse(value))) {
+        if (def.type === "date" && isNaN(Date.parse(String(value)))) {
           throw new AppError(
             400,
             "invalid_custom_field_type",
-            `Custom field "${def.name}" must be a valid date`,
+            `Custom field "${name}" must be a valid date`,
           );
         }
       }

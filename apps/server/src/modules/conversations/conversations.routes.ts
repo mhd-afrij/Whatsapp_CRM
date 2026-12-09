@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { conversationsService } from "./conversations.service";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
-import { repositories } from "../../data";
+import { getErrorDetails } from "../auth/errors";
 
 const conversationsRouter = Router();
 
@@ -22,7 +22,7 @@ conversationsRouter.get(
     try {
       const conversations = await conversationsService.list(filters);
       response.json({ data: conversations });
-    } catch (err) {
+    } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to fetch conversations" },
       });
@@ -37,8 +37,8 @@ conversationsRouter.get(
   requirePermission("inbox.view_assigned"),
   async (request: Request, response: Response) => {
     const { id } = request.params;
-    const userId = (request as any).auth?.user?.id;
-    const role = (request as any).auth?.role?.name;
+    const userId = request.auth?.user.id;
+    const role = request.auth?.role.name;
 
     try {
       const conversation = await conversationsService.get(
@@ -47,9 +47,10 @@ conversationsRouter.get(
         role!
       );
       response.json({ data: conversation });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -62,15 +63,16 @@ conversationsRouter.post(
   requirePermission("inbox.assign"),
   async (request: Request, response: Response) => {
     const { id } = request.params;
-    const userId = (request as any).auth?.user?.id;
-    const role = (request as any).auth?.role?.name;
+    const userId = request.auth?.user.id;
+    const role = request.auth?.role.name;
 
     try {
-      const claimed = await conversationsService.claim(String(id), userId, role);
+      const claimed = await conversationsService.claim(String(id), userId!, role!);
       response.json({ data: claimed });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -84,8 +86,8 @@ conversationsRouter.post(
   async (request: Request, response: Response) => {
     const { id } = request.params;
     const { userId } = request.body;
-    const requestingUserId = (request as any).auth?.user?.id;
-    const role = (request as any).auth?.role?.name;
+    const requestingUserId = request.auth?.user.id;
+    const role = request.auth?.role.name;
 
     if (!userId) {
       response.status(400).json({
@@ -102,9 +104,10 @@ conversationsRouter.post(
         role!
       );
       response.json({ data: assigned });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -117,15 +120,16 @@ conversationsRouter.post(
   requirePermission("inbox.assign"),
   async (request: Request, response: Response) => {
     const { id } = request.params;
-    const userId = (request as any).auth?.user?.id;
-    const role = (request as any).auth?.role?.name;
+    const userId = request.auth?.user.id;
+    const role = request.auth?.role.name;
 
     try {
-      const unassigned = await conversationsService.unassign(String(id), userId, role);
+      const unassigned = await conversationsService.unassign(String(id), userId!, role!);
       response.json({ data: unassigned });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -139,8 +143,7 @@ conversationsRouter.patch(
   async (request: Request, response: Response) => {
     const { id } = request.params;
     const updates = request.body;
-    const userId = (request as any).auth?.user?.id;
-    const role = (request as any).auth?.role?.name;
+    const role = request.auth?.role.name;
 
     try {
       const updated = await conversationsService.update(
@@ -149,9 +152,10 @@ conversationsRouter.patch(
         role!
       );
       response.json({ data: updated });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -164,14 +168,15 @@ conversationsRouter.post(
   requirePermission("inbox.view_assigned"),
   async (request: Request, response: Response) => {
     const { id } = request.params;
-    const userId = (request as any).auth?.user?.id;
+    const userId = request.auth?.user.id;
 
     try {
       const marked = await conversationsService.markRead(String(id), userId!);
       response.json({ data: marked });
-    } catch (err: any) {
-      response.status(err.statusCode || 500).json({
-        error: { code: err.code || "internal_error", message: err.message },
+    } catch (err) {
+      const error = getErrorDetails(err);
+      response.status(error.status).json({
+        error: { code: error.code, message: error.message },
       });
     }
   }
@@ -194,7 +199,7 @@ conversationsRouter.get(
         limit
       );
       response.json({ data: messages });
-    } catch (err) {
+    } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to fetch messages" },
       });

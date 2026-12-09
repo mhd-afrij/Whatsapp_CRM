@@ -1,7 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { mediaService } from "./media.service";
 import { requirePermission } from "../auth/auth.middleware";
-import { repositories } from "../../data";
 
 const mediaRouter = Router();
 
@@ -31,7 +30,10 @@ mediaRouter.post(
   async (request: Request, response: Response) => {
     // This would handle multipart/form-data with the file
     // For now, return a validation result
-    const { originalname, mimetype, size } = (request as any).file || {};
+    const uploadRequest = request as Request & {
+      file?: { originalname: string; mimetype: string; size: number };
+    };
+    const { originalname, mimetype, size } = uploadRequest.file || {};
     if (!originalname) {
       response.status(400).json({
         error: { code: "bad_request", message: "No file uploaded" },
