@@ -94,7 +94,13 @@ export class WhatsAppService {
           authStrategy: new LocalAuth({
             clientId: "whatsapp-crm",
           }),
-          puppeteer: { headless: true },
+          puppeteer: {
+        headless: true,
+        executablePath:
+          process.env.CHROME_PATH ||
+          "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        args: ["--no-sandbox", "--disable-setuid-sandbox"],
+      },
         });
 
         Object.assign(this.client, {
@@ -138,7 +144,13 @@ export class WhatsAppService {
         clientId: "whatsapp-crm",
         dataPath: ".wauth",
       }),
-      puppeteer: { headless: true },
+      puppeteer: {
+        headless: true,
+        executablePath:
+          process.env.CHROME_PATH ||
+          "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        args: ["--no-sandbox", "--disable-setuid-sandbox"],
+      },
     });
 
     this.client.once("ready", () => {
