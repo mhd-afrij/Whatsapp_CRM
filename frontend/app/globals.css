@@ -185,6 +185,21 @@
     }
   html {
     @apply font-sans;
+    color-scheme: dark;
     scroll-padding-block-start: 4rem;
-    }
+  }
+  input,
+  select,
+  textarea {
+    color: var(--color-on-surface);
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-secondary-text);
+    opacity: 1;
+  }
+  option {
+    background-color: #151f30;
+    color: #f8fafc;
+  }
 }

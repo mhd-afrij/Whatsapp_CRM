@@ -1,0 +1,994 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+
+import { AppError } from "../auth/errors";
+import {
+  WhatsAppAuthStore,
+  type AuthStatePersistence,
+} from "./whatsapp.auth-store";
+import { whatsappRepository } from "./whatsapp.repository";
+import type {
+  WhatsAppAccountRecord,
+  WhatsAppChatRecord,
+  WhatsAppConnectionStatus,
+  WhatsAppMessageRecord,
+} from "./whatsapp.types";
+
+interface AccountRuntime {
+  account: WhatsAppAccountRecord;
+  socket: any | null;
+  store: WhatsAppAuthStore | null;
+  qrCode: string | null;
+  qrExpiresAt: number | null;
+  qrTimer: NodeJS.Timeout | null;
+  reconnectAttempts: number;
+  reconnectTimer: NodeJS.Timeout | null;
+  stopping: boolean;
+}
+
+interface ConnectionUpdate {
+  connection?: string;
+  lastDisconnect?: { error?: { output?: { statusCode?: number } } };
+  qr?: string;
+}
+
+interface MessagesUpsertPayload {
+  type?: string;
+  messages?: any[];
+}
+
+interface IncomingMessageShape {
+  key?: {
+    id?: string;
+    remoteJid?: string;
+    fromMe?: boolean;
+  };
+  message?: any;
+  messageTimestamp?: number | { toNumber?: () => number } | LongLike;
+}
+
+interface LongLike {
+  toNumber?: () => number;
+  toString: () => string;
+}
+
+const MAX_RECONNECT_ATTEMPTS = 5;
+const QR_TTL_MS = 60_000;
+const RESTORE_CONCURRENCY = 3;
+
+const RECEIPT_STATUSES: Record<number, string> = {
+  2: "sent",
+  3: "delivered",
+  4: "read",
+  5: "read",
+};
+
+function phoneFromJid(jid: string): string {
+  return (jid.split("@")[0] ?? "").split(":")[0]?.replace(/\D/g, "") ?? "";
+}
+
+function toJid(to: string): string {
+  return to.includes("@") ? to : `${to.replace(/\D/g, "")}@s.whatsapp.net`;
+}
+
+function timestampOf(message: IncomingMessageShape): string {
+  const raw = message.messageTimestamp;
+  if (raw === undefined || raw === null) return new Date().toISOString();
+  if (typeof raw === "number") {
+    return new Date(raw * 1000).toISOString();
+  }
+  if (typeof raw === "object" && typeof raw.toNumber === "function") {
+    return new Date(raw.toNumber() * 1000).toISOString();
+  }
+  const parsed = Number(raw.toString());
+  return Number.isFinite(parsed)
+    ? new Date(parsed * 1000).toISOString()
+    : new Date().toISOString();
+}
+
+function messageContent(message: any): {
+  type: string;
+  content: string | null;
+} {
+  if (!message) return { type: "unknown", content: null };
+  if (typeof message.conversation === "string") {
+    return { type: "text", content: message.conversation };
+  }
+  if (typeof message.extendedTextMessage?.text === "string") {
+    return { type: "text", content: message.extendedTextMessage.text };
+  }
+  const caption =
+    message.imageMessage?.caption ??
+    message.videoMessage?.caption ??
+    message.documentMessage?.caption;
+  if (typeof caption === "string") {
+    return { type: "media", content: caption };
+  }
+  const mediaType = [
+    "imageMessage",
+    "videoMessage",
+    "audioMessage",
+    "documentMessage",
+    "stickerMessage",
+  ].find((key) => Boolean(message[key]));
+  return { type: mediaType ? "media" : "unknown", content: null };
+}
+
+/**
+ * Manages independent @whiskeysockets/baileys sockets per WhatsApp account.
+ *
+ * Deployment constraint: exactly one server instance may own an account.
+ * There is no distributed lock, so horizontal scaling would open competing
+ * sockets for the same session.
+ */
+export class WhatsAppManager extends EventEmitter {
+  private readonly runtimes = new Map<string, AccountRuntime>();
+  private readonly locks = new Map<string, Promise<unknown>>();
+  private initialized = false;
+  private shuttingDown = false;
+
+  private runExclusive<T>(
+    accountId: string,
+    task: () => Promise<T>,
+  ): Promise<T> {
+    const previous = this.locks.get(accountId) ?? Promise.resolve();
+    const next = previous.then(task, task);
+    this.locks.set(
+      accountId,
+      next.catch(() => undefined),
+    );
+    return next;
+  }
+
+  private createRuntime(account: WhatsAppAccountRecord): AccountRuntime {
+    return {
+      account,
+      socket: null,
+      store: null,
+      qrCode: null,
+      qrExpiresAt: null,
+      qrTimer: null,
+      reconnectAttempts: 0,
+      reconnectTimer: null,
+      stopping: false,
+    };
+  }
+
+  private persistenceFor(accountId: string): AuthStatePersistence {
+    return {
+      load: () => whatsappRepository.getSession(accountId),
+      save: (encrypted, version) =>
+        whatsappRepository.saveSession(accountId, encrypted, version),
+      remove: () => whatsappRepository.deleteSession(accountId),
+    };
+  }
+
+  async initialize(): Promise<void> {
+    if (this.initialized) return;
+    this.initialized = true;
+
+    let accounts: WhatsAppAccountRecord[];
+    try {
+      accounts = await whatsappRepository.listAllAccounts();
+    } catch (error) {
+      console.error(
+        `[whatsapp] startup restore aborted: ${
+          error instanceof Error ? error.message : "unknown error"
+        }`,
+      );
+      return;
+    }
+
+    for (const account of accounts) {
+      this.runtimes.set(
+        account.id,
+        this.createRuntime({ ...account, status: "DISCONNECTED" }),
+      );
+    }
+
+    const queue = accounts.filter(
+      (account) => account.status !== "LOGGED_OUT",
+    );
+    let cursor = 0;
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        const account = queue[cursor];
+        cursor += 1;
+        if (!account) return;
+        const runtime = this.runtimes.get(account.id);
+        if (runtime) await this.restoreRuntime(runtime);
+      }
+    };
+
+    await Promise.all(
+      Array.from(
+        { length: Math.min(RESTORE_CONCURRENCY, queue.length) },
+        () => worker(),
+      ),
+    );
+  }
+
+  private async restoreRuntime(runtime: AccountRuntime): Promise<void> {
+    try {
+      const session = await whatsappRepository.getSession(runtime.account.id);
+      if (!session) {
+        await this.setStatus(runtime, "DISCONNECTED");
+        return;
+      }
+      await this.connectLocked(runtime);
+    } catch (error) {
+      await this.failRuntime(runtime, error);
+    }
+  }
+
+  getHealth(): {
+    initialized: boolean;
+    accounts: number;
+    connected: number;
+    qrPending: number;
+    errored: number;
+  } {
+    let connected = 0;
+    let qrPending = 0;
+    let errored = 0;
+    for (const runtime of this.runtimes.values()) {
+      if (runtime.account.status === "CONNECTED") connected += 1;
+      if (runtime.account.status === "QR_REQUIRED") qrPending += 1;
+      if (runtime.account.status === "ERROR") errored += 1;
+    }
+    return {
+      initialized: this.initialized,
+      accounts: this.runtimes.size,
+      connected,
+      qrPending,
+      errored,
+    };
+  }
+
+  async listAccountsForUser(
+    userId: string,
+  ): Promise<WhatsAppAccountRecord[]> {
+    return whatsappRepository.listAccounts(userId);
+  }
+
+  async getAccountForUser(
+    accountId: string,
+    userId: string,
+  ): Promise<WhatsAppAccountRecord | null> {
+    return whatsappRepository.findAccount(accountId, userId);
+  }
+
+  async requestPairingCode(
+    accountId: string,
+    userId: string,
+    phoneNumber: string,
+  ): Promise<string> {
+    const cleaned = phoneNumber.replace(/\D/g, "");
+    if (!cleaned || cleaned.length < 8) {
+      throw new AppError(400, "invalid_phone", "Valid international phone number is required");
+    }
+    const account = await this.connectAccount(accountId, userId);
+    if (!account) {
+      throw new AppError(404, "not_found", "WhatsApp account not found");
+    }
+    const runtime = this.runtimes.get(accountId);
+    if (!runtime?.socket) {
+      throw new AppError(400, "socket_not_ready", "WhatsApp socket is not ready yet");
+    }
+    if (typeof runtime.socket.requestPairingCode !== "function") {
+      throw new AppError(400, "unsupported", "Pairing code not supported by socket");
+    }
+    const code = await runtime.socket.requestPairingCode(cleaned);
+    return String(code);
+  }
+
+  async createAccount(
+    userId: string,
+    name: string,
+    isDefault = false,
+  ): Promise<WhatsAppAccountRecord> {
+    if (isDefault) {
+      const existing = await whatsappRepository.listAccounts(userId);
+      for (const account of existing) {
+        await whatsappRepository.updateAccount(account.id, userId, {
+          isDefault: false,
+        });
+      }
+    }
+
+    const now = new Date().toISOString();
+    const account: WhatsAppAccountRecord = {
+      id: randomUUID(),
+      userId,
+      name,
+      phoneNumber: null,
+      status: "DISCONNECTED",
+      isDefault,
+      lastConnectedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await whatsappRepository.createAccount(account);
+    this.runtimes.set(account.id, this.createRuntime(account));
+    this.emit("whatsapp:account:created", {
+      accountId: account.id,
+      userId,
+      account,
+    });
+    return account;
+  }
+
+  async updateAccount(
+    accountId: string,
+    userId: string,
+    updates: { name?: string; isDefault?: boolean },
+  ): Promise<WhatsAppAccountRecord | null> {
+    const updated = await whatsappRepository.updateAccount(
+      accountId,
+      userId,
+      updates,
+    );
+    if (!updated) return null;
+
+    const runtime = this.runtimes.get(accountId);
+    if (runtime && runtime.account.userId === userId) {
+      runtime.account.name = updated.name;
+      runtime.account.isDefault = updated.isDefault;
+      runtime.account.updatedAt = updated.updatedAt;
+    }
+
+    this.emit("whatsapp:account:updated", {
+      accountId,
+      userId,
+      account: updated,
+    });
+    return updated;
+  }
+
+  async deleteAccount(accountId: string, userId: string): Promise<boolean> {
+    return this.runExclusive(accountId, async () => {
+      const runtime = await this.ensureRuntime(accountId, userId);
+      if (runtime) await this.stopRuntime(runtime);
+
+      const deleted = await whatsappRepository.deleteAccount(
+        accountId,
+        userId,
+      );
+      if (!deleted) return false;
+
+      this.runtimes.delete(accountId);
+      this.emit("whatsapp:account:deleted", { accountId, userId });
+      return true;
+    });
+  }
+
+  getQrState(
+    accountId: string,
+    userId: string,
+  ): {
+    qr: string | null;
+    expiresAt: string | null;
+    status: WhatsAppConnectionStatus;
+  } | null {
+    const runtime = this.runtimes.get(accountId);
+    if (!runtime || runtime.account.userId !== userId) return null;
+
+    if (runtime.qrExpiresAt && Date.now() >= runtime.qrExpiresAt) {
+      this.clearQr(runtime);
+    }
+
+    return {
+      qr: runtime.qrCode,
+      expiresAt: runtime.qrExpiresAt
+        ? new Date(runtime.qrExpiresAt).toISOString()
+        : null,
+      status: runtime.account.status,
+    };
+  }
+
+  async connectAccount(
+    accountId: string,
+    userId: string,
+  ): Promise<WhatsAppAccountRecord | null> {
+    return this.runExclusive(accountId, async () => {
+      const runtime = await this.ensureRuntime(accountId, userId);
+      if (!runtime) return null;
+      // A manual connect starts a fresh retry budget; the automatic
+      // reconnect path below keeps counting.
+      runtime.reconnectAttempts = 0;
+      return this.connectLocked(runtime);
+    });
+  }
+
+  private async connectLocked(
+    runtime: AccountRuntime,
+  ): Promise<WhatsAppAccountRecord> {
+    // One socket per account: never open a second one (e.g. while a QR is
+    // showing) just because the user clicked Connect again.
+    if (runtime.socket) {
+      return runtime.account;
+    }
+
+    runtime.stopping = false;
+    if (runtime.reconnectTimer) {
+      clearTimeout(runtime.reconnectTimer);
+      runtime.reconnectTimer = null;
+    }
+    await this.setStatus(runtime, "CONNECTING");
+
+    try {
+      // Baileys is ESM-only while the API is CommonJS, so load it lazily.
+      const baileys: any = await import("@whiskeysockets/baileys");
+      const makeWASocket = baileys.default ?? baileys.makeWASocket;
+      if (typeof makeWASocket !== "function") {
+        throw new Error("Baileys socket factory is unavailable");
+      }
+      const { DisconnectReason, BufferJSON, initAuthCreds } = baileys;
+
+      const store = await WhatsAppAuthStore.open(
+        this.persistenceFor(runtime.account.id),
+        BufferJSON,
+        initAuthCreds,
+      );
+      runtime.store = store;
+
+      const socket = makeWASocket({
+        auth: {
+          creds: store.creds,
+          keys: {
+            get: (type: string, ids: string[]) => store.getKeys(type, ids),
+            set: (data: Record<string, Record<string, any | null>>) =>
+              store.setKeys(data),
+          },
+        },
+        printQRInTerminal: false,
+      });
+      runtime.socket = socket;
+
+      socket.ev.on("creds.update", () => {
+        store.saveCreds();
+      });
+      socket.ev.on("connection.update", (update: ConnectionUpdate) => {
+        void this.handleConnectionUpdate(
+          runtime,
+          socket,
+          update,
+          DisconnectReason,
+        );
+      });
+      socket.ev.on("messages.upsert", (payload: MessagesUpsertPayload) => {
+        void this.handleMessagesUpsert(runtime, payload);
+      });
+      socket.ev.on("messages.update", (updates: any[]) => {
+        void this.handleMessagesUpdate(runtime, updates);
+      });
+
+      return runtime.account;
+    } catch (error) {
+      await this.failRuntime(runtime, error);
+      return runtime.account;
+    }
+  }
+
+  async disconnectAccount(
+    accountId: string,
+    userId: string,
+  ): Promise<boolean> {
+    return this.runExclusive(accountId, async () => {
+      const runtime = await this.ensureRuntime(accountId, userId);
+      if (!runtime) return false;
+      await this.stopRuntime(runtime);
+      await this.setStatus(runtime, "DISCONNECTED");
+      this.emit("whatsapp:account:disconnected", {
+        accountId,
+        userId,
+        reason: "manual",
+      });
+      return true;
+    });
+  }
+
+  /** Explicit unlink: disconnect and discard the saved session. */
+  async unlinkAccount(accountId: string, userId: string): Promise<boolean> {
+    return this.runExclusive(accountId, async () => {
+      const runtime = await this.ensureRuntime(accountId, userId);
+      if (!runtime) return false;
+      await this.stopRuntime(runtime, { clearSession: true });
+      await this.setStatus(runtime, "DISCONNECTED");
+      this.emit("whatsapp:account:disconnected", {
+        accountId,
+        userId,
+        reason: "unlinked",
+      });
+      return true;
+    });
+  }
+
+  async sendTextMessage(
+    accountId: string,
+    userId: string,
+    to: string,
+    text: string,
+  ): Promise<WhatsAppMessageRecord> {
+    const runtime = await this.ensureRuntime(accountId, userId);
+    if (!runtime) {
+      throw new AppError(404, "not_found", "Account not found");
+    }
+    if (!runtime.socket || runtime.account.status !== "CONNECTED") {
+      throw new AppError(
+        409,
+        "not_connected",
+        "WhatsApp account is not connected",
+      );
+    }
+
+    const jid = toJid(to);
+    const contactId = await whatsappRepository.findContactIdByPhone(
+      phoneFromJid(jid),
+    );
+    const recordId = randomUUID();
+    const record: WhatsAppMessageRecord = {
+      id: recordId,
+      accountId,
+      contactId,
+      remoteJid: jid,
+      messageId: `local:${recordId}`,
+      direction: "outbound",
+      messageType: "text",
+      content: text,
+      mediaUrl: null,
+      status: "sending",
+      timestamp: new Date().toISOString(),
+    };
+    await whatsappRepository.insertMessage(record);
+
+    try {
+      const sent = await runtime.socket.sendMessage(jid, { text });
+      const providerId =
+        typeof sent?.key?.id === "string" && sent.key.id
+          ? sent.key.id
+          : record.messageId;
+      const updated = await whatsappRepository.updateMessage(
+        accountId,
+        recordId,
+        { messageId: providerId, status: "sent" },
+      );
+      const message = updated ?? {
+        ...record,
+        messageId: providerId,
+        status: "sent",
+      };
+
+      const chat = await whatsappRepository.touchChat(accountId, jid, {
+        lastMessageId: message.messageId,
+        lastMessageAt: message.timestamp,
+        unreadDelta: 0,
+        contactId,
+      });
+      this.emit("whatsapp:message:sent", { accountId, userId, message });
+      this.emit("whatsapp:chat:updated", { accountId, userId, chat });
+      return message;
+    } catch (error) {
+      const failed = await whatsappRepository
+        .updateMessage(accountId, recordId, { status: "failed" })
+        .catch(() => null);
+      this.emit("whatsapp:message:updated", {
+        accountId,
+        userId,
+        message: failed ?? { ...record, status: "failed" },
+      });
+      console.error(
+        `[whatsapp] send failed for account ${accountId}: ${
+          error instanceof Error ? error.message : "unknown error"
+        }`,
+      );
+      throw new AppError(502, "send_failed", "Failed to send WhatsApp message");
+    }
+  }
+
+  async listMessages(
+    accountId: string,
+    userId: string,
+  ): Promise<WhatsAppMessageRecord[]> {
+    return whatsappRepository.listMessages(accountId, userId);
+  }
+
+  async listChats(
+    accountId: string,
+    userId: string,
+  ): Promise<WhatsAppChatRecord[]> {
+    return whatsappRepository.listChats(accountId, userId);
+  }
+
+  async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    await Promise.allSettled(
+      [...this.runtimes.values()].map(async (runtime) => {
+        runtime.stopping = true;
+        if (runtime.reconnectTimer) {
+          clearTimeout(runtime.reconnectTimer);
+          runtime.reconnectTimer = null;
+        }
+        this.clearQr(runtime);
+        const store = runtime.store;
+        runtime.store = null;
+        if (store) {
+          try {
+            await store.close();
+          } catch (error) {
+            console.error(
+              `[whatsapp] shutdown flush failed: ${
+                error instanceof Error ? error.message : "unknown error"
+              }`,
+            );
+          }
+        }
+        if (runtime.socket) {
+          try {
+            runtime.socket.end(undefined);
+          } catch {
+            // ignore close errors during shutdown
+          }
+          runtime.socket = null;
+        }
+      }),
+    );
+  }
+
+  private async ensureRuntime(
+    accountId: string,
+    userId: string,
+  ): Promise<AccountRuntime | null> {
+    const existing = this.runtimes.get(accountId);
+    if (existing) {
+      return existing.account.userId === userId ? existing : null;
+    }
+    const account = await whatsappRepository.findAccount(accountId, userId);
+    if (!account) return null;
+    const runtime = this.createRuntime(account);
+    this.runtimes.set(accountId, runtime);
+    return runtime;
+  }
+
+  private async handleConnectionUpdate(
+    runtime: AccountRuntime,
+    socket: any,
+    update: ConnectionUpdate,
+    disconnectReason: Record<string, number>,
+  ): Promise<void> {
+    if (runtime.socket !== socket) return;
+
+    if (typeof update.qr === "string" && update.qr) {
+      this.handleQr(runtime, update.qr);
+    }
+
+    if (update.connection === "open") {
+      this.clearQr(runtime);
+      runtime.reconnectAttempts = 0;
+      const rawId = typeof socket.user?.id === "string" ? socket.user.id : "";
+      const phone = rawId ? phoneFromJid(rawId) : "";
+      if (phone) runtime.account.phoneNumber = phone;
+      runtime.account.lastConnectedAt = new Date().toISOString();
+      await this.setStatus(runtime, "CONNECTED");
+      this.emit("whatsapp:connection:qr", {
+        accountId: runtime.account.id,
+        userId: runtime.account.userId,
+        qr: null,
+        expiresAt: null,
+      });
+      return;
+    }
+
+    if (update.connection !== "close") return;
+
+    const statusCode = update.lastDisconnect?.error?.output?.statusCode;
+    const loggedOut = statusCode === disconnectReason?.loggedOut;
+    this.clearQr(runtime);
+
+    if (runtime.socket === socket) runtime.socket = null;
+    const store = runtime.store;
+    runtime.store = null;
+    if (store) {
+      try {
+        if (loggedOut) {
+          await store.clear();
+        } else {
+          await store.close();
+        }
+      } catch (error) {
+        console.error(
+          `[whatsapp] failed to persist session during close: ${
+            error instanceof Error ? error.message : "unknown error"
+          }`,
+        );
+      }
+    }
+
+    if (runtime.stopping || this.shuttingDown) return;
+
+    if (loggedOut) {
+      runtime.reconnectAttempts = 0;
+      await this.setStatus(runtime, "LOGGED_OUT");
+      this.emit("whatsapp:account:disconnected", {
+        accountId: runtime.account.id,
+        userId: runtime.account.userId,
+        reason: "logged_out",
+      });
+      return;
+    }
+
+    this.scheduleReconnect(runtime);
+  }
+
+  private handleQr(runtime: AccountRuntime, qr: string): void {
+    runtime.qrCode = qr;
+    runtime.qrExpiresAt = Date.now() + QR_TTL_MS;
+    if (runtime.qrTimer) clearTimeout(runtime.qrTimer);
+    runtime.qrTimer = setTimeout(() => {
+      runtime.qrTimer = null;
+      runtime.qrCode = null;
+      runtime.qrExpiresAt = null;
+      this.emit("whatsapp:connection:qr", {
+        accountId: runtime.account.id,
+        userId: runtime.account.userId,
+        qr: null,
+        expiresAt: null,
+      });
+    }, QR_TTL_MS);
+    runtime.qrTimer.unref?.();
+
+    void this.setStatus(runtime, "QR_REQUIRED");
+    this.emit("whatsapp:connection:qr", {
+      accountId: runtime.account.id,
+      userId: runtime.account.userId,
+      qr,
+      expiresAt: new Date(runtime.qrExpiresAt).toISOString(),
+    });
+  }
+
+  private clearQr(runtime: AccountRuntime): void {
+    if (runtime.qrTimer) {
+      clearTimeout(runtime.qrTimer);
+      runtime.qrTimer = null;
+    }
+    runtime.qrCode = null;
+    runtime.qrExpiresAt = null;
+  }
+
+  private async handleMessagesUpsert(
+    runtime: AccountRuntime,
+    payload: MessagesUpsertPayload,
+  ): Promise<void> {
+    for (const raw of payload.messages ?? []) {
+      const message = raw as IncomingMessageShape;
+      const messageId = message.key?.id;
+      const remoteJid = message.key?.remoteJid;
+      if (!messageId || !remoteJid) continue;
+      if (message.key?.fromMe) continue;
+      if (
+        remoteJid === "status@broadcast" ||
+        remoteJid.endsWith("@newsletter")
+      ) {
+        continue;
+      }
+
+      try {
+        const { type, content } = messageContent(message.message);
+        const timestamp = timestampOf(message);
+        const contactId =
+          await whatsappRepository.findContactIdByPhone(
+            phoneFromJid(remoteJid),
+          );
+        const record: WhatsAppMessageRecord = {
+          id: randomUUID(),
+          accountId: runtime.account.id,
+          contactId,
+          remoteJid,
+          messageId,
+          direction: "inbound",
+          messageType: type,
+          content,
+          mediaUrl: null,
+          status: "received",
+          timestamp,
+        };
+
+        const inserted = await whatsappRepository.insertMessage(record);
+        if (!inserted) continue;
+
+        const chat = await whatsappRepository.touchChat(
+          runtime.account.id,
+          remoteJid,
+          {
+            lastMessageId: messageId,
+            lastMessageAt: timestamp,
+            unreadDelta: payload.type === "notify" ? 1 : 0,
+            contactId,
+          },
+        );
+
+        this.emit("whatsapp:message:received", {
+          accountId: runtime.account.id,
+          userId: runtime.account.userId,
+          message: record,
+        });
+        this.emit("whatsapp:chat:updated", {
+          accountId: runtime.account.id,
+          userId: runtime.account.userId,
+          chat,
+        });
+      } catch (error) {
+        console.error(
+          `[whatsapp] failed to persist inbound message for account ${
+            runtime.account.id
+          }: ${error instanceof Error ? error.message : "unknown error"}`,
+        );
+      }
+    }
+  }
+
+  private async handleMessagesUpdate(
+    runtime: AccountRuntime,
+    updates: any[],
+  ): Promise<void> {
+    for (const update of updates ?? []) {
+      const messageId = update?.key?.id;
+      const numericStatus = update?.update?.status;
+      if (typeof messageId !== "string") continue;
+      const status =
+        typeof numericStatus === "number"
+          ? RECEIPT_STATUSES[numericStatus]
+          : undefined;
+      if (!status) continue;
+
+      try {
+        const message = await whatsappRepository.updateMessageStatus(
+          runtime.account.id,
+          messageId,
+          status,
+        );
+        if (!message) continue;
+        this.emit("whatsapp:message:updated", {
+          accountId: runtime.account.id,
+          userId: runtime.account.userId,
+          message,
+          status,
+        });
+      } catch (error) {
+        console.error(
+          `[whatsapp] failed to persist receipt for account ${
+            runtime.account.id
+          }: ${error instanceof Error ? error.message : "unknown error"}`,
+        );
+      }
+    }
+  }
+
+  private scheduleReconnect(
+    runtime: AccountRuntime,
+    immediate = false,
+  ): void {
+    if (runtime.stopping) return;
+    if (runtime.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+      void this.setStatus(runtime, "ERROR");
+      return;
+    }
+
+    runtime.reconnectAttempts += 1;
+    void this.setStatus(runtime, "RECONNECTING");
+    const delay = immediate
+      ? 500
+      : Math.min(30_000, 1000 * 2 ** runtime.reconnectAttempts) +
+        Math.floor(Math.random() * 500);
+    if (runtime.reconnectTimer) clearTimeout(runtime.reconnectTimer);
+    runtime.reconnectTimer = setTimeout(() => {
+      runtime.reconnectTimer = null;
+      void this.runExclusive(runtime.account.id, async () => {
+        const current = this.runtimes.get(runtime.account.id);
+        if (current && !current.stopping) await this.connectLocked(current);
+      }).catch(() => undefined);
+    }, delay);
+  }
+
+  private async stopRuntime(
+    runtime: AccountRuntime,
+    options: { clearSession?: boolean } = {},
+  ): Promise<void> {
+    runtime.stopping = true;
+    if (runtime.reconnectTimer) {
+      clearTimeout(runtime.reconnectTimer);
+      runtime.reconnectTimer = null;
+    }
+    this.clearQr(runtime);
+
+    const store = runtime.store;
+    runtime.store = null;
+    if (store) {
+      try {
+        if (options.clearSession) {
+          await store.clear();
+        } else {
+          await store.close();
+        }
+      } catch (error) {
+        console.error(
+          `[whatsapp] failed to flush session before disconnect: ${
+            error instanceof Error ? error.message : "unknown error"
+          }`,
+        );
+      }
+    }
+
+    if (runtime.socket) {
+      try {
+        runtime.socket.end(undefined);
+      } catch {
+        // ignore close errors
+      }
+      runtime.socket = null;
+    }
+  }
+
+  private async failRuntime(
+    runtime: AccountRuntime,
+    error: unknown,
+  ): Promise<void> {
+    const store = runtime.store;
+    runtime.store = null;
+    if (store) {
+      try {
+        await store.close();
+      } catch {
+        // ignore flush failures while already failing
+      }
+    }
+    runtime.socket = null;
+    console.error(
+      `[whatsapp] account ${runtime.account.id} connection error: ${
+        error instanceof Error ? error.message : "unknown error"
+      }`,
+    );
+    await this.setStatus(runtime, "ERROR");
+    this.emit("whatsapp:connection:error", {
+      accountId: runtime.account.id,
+      userId: runtime.account.userId,
+      error: "Failed to initialize the WhatsApp connection",
+    });
+  }
+
+  private async setStatus(
+    runtime: AccountRuntime,
+    status: WhatsAppConnectionStatus,
+  ): Promise<void> {
+    runtime.account.status = status;
+    runtime.account.updatedAt = new Date().toISOString();
+    this.emit("whatsapp:connection:status", {
+      accountId: runtime.account.id,
+      userId: runtime.account.userId,
+      status,
+      phoneNumber: runtime.account.phoneNumber,
+    });
+
+    try {
+      await whatsappRepository.updateAccount(
+        runtime.account.id,
+        runtime.account.userId,
+        {
+          status,
+          phoneNumber: runtime.account.phoneNumber,
+          lastConnectedAt: runtime.account.lastConnectedAt,
+        },
+      );
+    } catch (error) {
+      console.error(
+        `[whatsapp] failed to persist status for account ${
+          runtime.account.id
+        }: ${error instanceof Error ? error.message : "unknown error"}`,
+      );
+    }
+  }
+}
+
+export const whatsappManager = new WhatsAppManager();

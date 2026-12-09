@@ -12,7 +12,7 @@ import { env } from "./config/env";
 import { AppError } from "./modules/auth/errors";
 import { authRouter } from "./modules/auth/auth.routes";
 import { crmRouter } from "./modules/crm/crm.routes";
-import { whatsappRouter } from "./modules/whatsapp/whatsapp.routes";
+import { whatsappMultiRouter } from "./modules/whatsapp/whatsapp-multi.routes";
 import {
   healthRouter,
   livenessRouter,
@@ -37,7 +37,7 @@ export function createApp() {
   app.use("/api/v1/health", healthRouter);
   app.use("/api/v1/auth", authRouter);
   app.use("/api/v1", crmRouter);
-  app.use("/whatsapp", whatsappRouter);
+  app.use("/api/whatsapp", whatsappMultiRouter);
 
   app.use((_request: Request, response: Response) => {
     response.status(404).json({ error: "Not found" });

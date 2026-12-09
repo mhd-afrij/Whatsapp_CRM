@@ -1,8 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 
-import { repositories } from "../../data";
 import { AppError } from "./errors";
-import { verifyAccessToken } from "./tokens";
+import { authenticateRawToken } from "./authenticate";
 
 export async function requireAuth(
   request: Request,
@@ -10,32 +9,17 @@ export async function requireAuth(
   next: NextFunction,
 ): Promise<void> {
   const header = request.headers.authorization;
-  if (!header?.startsWith("Bearer ")) {
-    next(new AppError(401, "unauthenticated", "Authentication required"));
-    return;
+  const bearerToken = header?.startsWith("Bearer ")
+    ? header.slice("Bearer ".length)
+    : undefined;
+  const cookieToken = (request as Request & { cookies?: Record<string, string> }).cookies?.crm_session;
+
+  try {
+    request.auth = await authenticateRawToken(bearerToken || cookieToken);
+    next();
+  } catch (error) {
+    next(error);
   }
-
-  const claims = await verifyAccessToken(header.slice("Bearer ".length));
-  const now = new Date();
-
-  const [user, familyActive, role] = await Promise.all([
-    repositories.users.findById(claims.userId),
-    repositories.refreshTokens.isFamilyActive(claims.familyId, now),
-    repositories.roles.findById(claims.roleId),
-  ]);
-
-  if (!user || user.status !== "active" || !familyActive || !role) {
-    next(new AppError(401, "unauthenticated", "Authentication required"));
-    return;
-  }
-
-  request.auth = {
-    user,
-    role,
-    familyId: claims.familyId,
-    permissions: claims.permissions,
-  };
-  next();
 }
 
 export function requirePermission(permission: string) {

@@ -30,14 +30,18 @@ export default function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      const data = await apiRequest<{ user: AuthUser; token: string }>(
+      const data = await apiRequest<{
+        user: AuthUser;
+        token?: string;
+        accessToken?: string;
+      }>(
         "/api/v1/auth/login",
         {
           method: "POST",
           body: JSON.stringify({ email, password, rememberDevice }),
         },
       );
-      setStoredToken(data.token);
+      setStoredToken(data.token ?? data.accessToken ?? null);
       router.push("/");
     } catch (err) {
       setError(
@@ -51,7 +55,7 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2 bg-surface">
       {/* Left Enterprise Security Panel */}
-      <div className="relative flex flex-col justify-between p-8 sm:p-12 lg:p-16 bg-[#F4F7F5] border-e border-border">
+      <div className="relative flex flex-col justify-between p-8 sm:p-12 lg:p-16 bg-[#0B111A] border-e border-white/[0.08]">
         {/* Top Brand */}
         <div className="flex items-center space-x-3">
           <div className="w-9 h-9 rounded-lg bg-primary flex items-center justify-center text-white shadow-sm">
