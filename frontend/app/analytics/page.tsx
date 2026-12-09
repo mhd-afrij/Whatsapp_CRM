@@ -123,7 +123,10 @@ export default function AnalyticsPage() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setRange(item.id)}
+                onClick={() => {
+                  setRange(item.id);
+                  setData(FALLBACK_ANALYTICS[item.id]);
+                }}
                 className={`px-3 py-1.5 rounded-md text-[13px] font-medium transition cursor-pointer ${
                   range === item.id
                     ? "bg-primary text-white"
