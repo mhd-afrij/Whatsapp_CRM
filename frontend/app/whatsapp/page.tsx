@@ -163,19 +163,25 @@ export default function WhatsAppAccountsPage() {
 
   useEffect(() => {
     if (!selectedId) {
-      setQrCode(null);
-      setQrExpiresAt(null);
-      setMessages([]);
-      setChats([]);
-      setActiveChat(null);
+      queueMicrotask(() => {
+        setQrCode(null);
+        setQrExpiresAt(null);
+        setMessages([]);
+        setChats([]);
+        setActiveChat(null);
+      });
       return;
     }
 
-    setActiveChat(null);
-    setQrCode(null);
-    setQrExpiresAt(null);
-    void loadQrState(selectedId);
-    void loadConversation(selectedId);
+    queueMicrotask(() => {
+      setActiveChat(null);
+      setQrCode(null);
+      setQrExpiresAt(null);
+    });
+    queueMicrotask(() => {
+      void loadQrState(selectedId);
+      void loadConversation(selectedId);
+    });
   }, [selectedId, loadConversation, loadQrState]);
 
   const realtimeConnected = useWhatsAppRealtime({
