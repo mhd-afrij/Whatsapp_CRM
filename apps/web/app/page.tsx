@@ -12,6 +12,10 @@ const FALLBACK_OVERVIEW: OverviewData = {
   activeConversations: 128,
   unreadCount: 14,
   pipelineConversion: "64.8%",
+  newLeads: 0,
+  activeLeads: 0,
+  pendingFollowUps: 0,
+  unreadConversations: 0,
   webhookLatency: "42ms",
   recentActivities: [
     {

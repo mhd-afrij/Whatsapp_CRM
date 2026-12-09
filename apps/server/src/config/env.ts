@@ -49,7 +49,7 @@ const envSchema = z.object({
   MAIL_DRIVER: z.enum(["console", "disabled"]).default("disabled"),
   MAIL_FROM: z.string().trim().min(3).default("no-reply@whatsapp-crm.local"),
   BOOTSTRAP_OWNER_EMAIL: optionalString,
-  BOOTSTRAP_OWNER_PASSWORD: optionalSecret,
+  BOOTSTRAP_OWNER_PASSWORD: optionalString,
   WHATSAPP_SESSION_ENCRYPTION_KEY: optionalSecret,
   SOCKET_IO_CORS_ORIGIN: z
     .string()
