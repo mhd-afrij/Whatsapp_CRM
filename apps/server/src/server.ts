@@ -3,10 +3,12 @@ import { createServer } from "node:http";
 import { createApp } from "./app";
 import { env } from "./config/env";
 import { initializeAuth } from "./modules/auth/auth.service";
+import { whatsAppService } from "./modules/whatsapp/whatsapp.service";
 import { createSocketServer } from "./realtime/socket";
 
 async function main(): Promise<void> {
   await initializeAuth();
+  whatsAppService.start();
 
   const app = createApp();
   const httpServer = createServer(app);

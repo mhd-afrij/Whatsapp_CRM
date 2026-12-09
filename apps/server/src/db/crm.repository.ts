@@ -131,6 +131,10 @@ class CrmRepository {
       activeConversations: conversations.length,
       unreadCount,
       pipelineConversion: leads.length > 0 ? conversion : "64.8%",
+      newLeads: leads.filter((l) => l.stage === "New").length,
+      activeLeads: leads.filter((l) => ["Contacted", "Qualified", "Proposal Sent", "Negotiation"].includes(l.stage)).length,
+      pendingFollowUps: (await this.listTasks()).filter((t) => !t.completed).length,
+      unreadConversations: conversations.filter((c) => c.unread > 0).length,
       webhookLatency: "42ms",
       recentActivities: auditLogs.slice(0, 5),
     };
