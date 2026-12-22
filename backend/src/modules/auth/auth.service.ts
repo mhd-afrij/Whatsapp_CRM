@@ -338,6 +338,7 @@ export async function issueSessionForAuthUser(
 
   if (!user) {
     user = await repositories.users.create({
+      id: authUser.id,
       email: normalizeEmail(authUser.email),
       name: authUser.fullName,
       passwordHash: null,

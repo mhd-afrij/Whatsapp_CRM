@@ -39,6 +39,7 @@ class MemoryUserRepository implements UserRepository {
   }
 
   async create(input: {
+    id?: string;
     email: string;
     name: string;
     passwordHash: string | null;
@@ -47,7 +48,7 @@ class MemoryUserRepository implements UserRepository {
     now: Date;
   }): Promise<UserRecord> {
     const user: UserRecord = {
-      id: randomUUID(),
+      id: input.id ?? randomUUID(),
       email: input.email,
       name: input.name,
       passwordHash: input.passwordHash,

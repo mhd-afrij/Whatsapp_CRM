@@ -239,7 +239,7 @@ export class WhatsAppRepository {
     this.memSessions.set(accountId, { encrypted, version });
     const supabase = this.db();
     if (supabase) {
-      await supabase.from("whatsapp_sessions").upsert(
+      const { error } = await supabase.from("whatsapp_sessions").upsert(
         {
           account_id: accountId,
           encrypted_credentials: encrypted,
@@ -248,6 +248,9 @@ export class WhatsAppRepository {
         },
         { onConflict: "account_id" },
       );
+      if (error) {
+        throw new AppError(500, "db_error", "Failed to persist WhatsApp session");
+      }
     }
   }
 

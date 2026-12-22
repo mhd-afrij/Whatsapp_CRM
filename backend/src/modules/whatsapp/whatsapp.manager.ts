@@ -466,6 +466,13 @@ export class WhatsAppManager extends EventEmitter {
 
       socket.ev.on("creds.update", () => {
         store.saveCreds();
+        void store.flush().catch((err) => {
+          console.error(
+            `[whatsapp] failed to flush credentials for ${runtime.account.id}: ${
+              err instanceof Error ? err.message : "unknown error"
+            }`,
+          );
+        });
       });
       socket.ev.on("connection.update", (update: ConnectionUpdate) => {
         void this.handleConnectionUpdate(
