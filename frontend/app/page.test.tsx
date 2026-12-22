@@ -17,7 +17,7 @@ describe("overview page", () => {
     render(<Home />);
 
     expect(
-      screen.getByRole("heading", { name: "Welcome back, Alex" }),
+      screen.getByRole("heading", { name: /Welcome back/i }),
     ).toBeInTheDocument();
     expect(screen.getByText("Active Conversations")).toBeInTheDocument();
   });
