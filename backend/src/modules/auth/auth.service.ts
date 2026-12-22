@@ -45,10 +45,37 @@ const SEED_USERS: SeedUser[] = [
 ];
 
 function getSigningSecret(): string {
-  return (
-    env.JWT_ACCESS_SECRET ??
-    "synthetix-dev-fallback-secret-change-in-production"
-  );
+  if (env.JWT_ACCESS_SECRET) {
+    return env.JWT_ACCESS_SECRET;
+  }
+  if (env.NODE_ENV === "production") {
+    throw new AppError(
+      503,
+      "auth_not_configured",
+      "JWT_ACCESS_SECRET is required in production",
+    );
+  }
+  return "synthetix-dev-fallback-secret-change-in-production";
+}
+
+export function validateAuthRuntimeConfig(config: {
+  nodeEnv: string;
+  jwtAccessSecret?: string | undefined;
+  jwtRefreshSecret?: string | undefined;
+}): void {
+  if (config.nodeEnv !== "production") {
+    return;
+  }
+  if (!config.jwtAccessSecret || config.jwtAccessSecret.trim().length < 32) {
+    throw new Error(
+      "JWT_ACCESS_SECRET (at least 32 characters) is required in production",
+    );
+  }
+  if (!config.jwtRefreshSecret || config.jwtRefreshSecret.trim().length < 32) {
+    throw new Error(
+      "JWT_REFRESH_SECRET (at least 32 characters) is required in production",
+    );
+  }
 }
 
 export function signSessionToken(user: AuthUser): string {
@@ -279,6 +306,51 @@ export async function login(
   }
 
   const role = await roleFor(user);
+  return issueSession(user, role, randomUUID(), now);
+}
+
+function roleSlugForAuthUser(roleName: string): string {
+  const normalized = roleName.toLowerCase();
+  if (normalized.includes("owner")) return "owner";
+  if (normalized.includes("admin")) return "administrator";
+  if (normalized.includes("lead")) return "team_lead";
+  return "agent";
+}
+
+/**
+ * Issues a full JWT + rotating refresh-token session for an authenticated
+ * workspace user (seeded or Supabase-backed), ensuring a matching user record
+ * exists in the repository so refresh rotation and RBAC stay consistent.
+ */
+export async function issueSessionForAuthUser(
+  authUser: AuthUser,
+  now = new Date(),
+): Promise<SessionResult> {
+  const roleSlug = roleSlugForAuthUser(authUser.role);
+  const role = await repositories.roles.findBySlug(roleSlug);
+  if (!role) {
+    throw new AppError(500, "role_missing", "User role is missing");
+  }
+
+  let user =
+    (await repositories.users.findById(authUser.id)) ??
+    (await repositories.users.findByEmail(normalizeEmail(authUser.email)));
+
+  if (!user) {
+    user = await repositories.users.create({
+      email: normalizeEmail(authUser.email),
+      name: authUser.fullName,
+      passwordHash: null,
+      roleId: role.id,
+      status: authUser.status === "Active" ? "active" : "suspended",
+      now,
+    });
+  }
+
+  if (user.status !== "active") {
+    throw new AppError(403, "account_suspended", "Account is suspended");
+  }
+
   return issueSession(user, role, randomUUID(), now);
 }
 

@@ -9,6 +9,7 @@ import helmet from "helmet";
 import { ZodError } from "zod";
 
 import { env } from "./config/env";
+import { csrfProtection } from "./middleware/csrf";
 import { AppError } from "./modules/auth/errors";
 import { authRouter } from "./modules/auth/auth.routes";
 import { crmRouter } from "./modules/crm/crm.routes";
@@ -32,6 +33,7 @@ export function createApp() {
   );
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
+  app.use(csrfProtection);
 
   app.use("/health", livenessRouter);
   app.use("/api/v1/health", healthRouter);

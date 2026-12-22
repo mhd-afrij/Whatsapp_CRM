@@ -55,6 +55,7 @@ const envSchema = z.object({
     .string()
     .url()
     .default("http://localhost:3000"),
+  COOKIE_DOMAIN: optionalString,
   SENTRY_DSN: optionalUrl,
 });
 

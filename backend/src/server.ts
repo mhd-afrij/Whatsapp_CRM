@@ -3,7 +3,10 @@ import { createServer } from "node:http";
 import { createApp } from "./app";
 import { env } from "./config/env";
 import { isSupabaseAdminConfigured } from "./config/supabase";
-import { initializeAuth } from "./modules/auth/auth.service";
+import {
+  initializeAuth,
+  validateAuthRuntimeConfig,
+} from "./modules/auth/auth.service";
 import { whatsappManager } from "./modules/whatsapp/whatsapp.manager";
 import { validateWhatsAppRuntimeConfig } from "./modules/whatsapp/whatsapp-crypto";
 import { createSocketServer } from "./realtime/socket";
@@ -19,6 +22,12 @@ async function main(): Promise<void> {
       "[db] WARNING: SUPABASE_URL / SUPABASE_SECRET_KEY not set — running in ephemeral in-memory mode",
     );
   }
+
+  validateAuthRuntimeConfig({
+    nodeEnv: env.NODE_ENV,
+    jwtAccessSecret: env.JWT_ACCESS_SECRET,
+    jwtRefreshSecret: env.JWT_REFRESH_SECRET,
+  });
 
   await initializeAuth();
   await whatsappManager.initialize();
