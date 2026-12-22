@@ -62,6 +62,7 @@ export class WhatsAppRepository {
 
   private memOutbox = new Map<string, WhatsAppOutboxRecord[]>();
   private memEvents = new Map<string, WhatsAppEventRecord[]>();
+  private memLidMap = new Map<string, { phoneJid: string; phoneNumber: string | null }>();
   private memNotes = new Map<string, WhatsAppChatNoteRecord[]>();
   private memSavedReplies: WhatsAppSavedReplyRecord[] = [
     {
@@ -300,6 +301,16 @@ export class WhatsAppRepository {
           media_url: msg.mediaUrl,
           status: msg.status,
           timestamp: msg.timestamp,
+          ...(msg.senderJid !== undefined ? { sender_jid: msg.senderJid } : {}),
+          ...(msg.senderName !== undefined ? { sender_name: msg.senderName } : {}),
+          ...(msg.quotedMessageId !== undefined
+            ? { quoted_message_id: msg.quotedMessageId }
+            : {}),
+          ...(msg.quotedContent !== undefined
+            ? { quoted_content: msg.quotedContent }
+            : {}),
+          ...(msg.isEdited !== undefined ? { is_edited: msg.isEdited } : {}),
+          ...(msg.isDeleted !== undefined ? { is_deleted: msg.isDeleted } : {}),
         },
         { onConflict: "account_id,message_id" },
       );
@@ -377,6 +388,105 @@ export class WhatsAppRepository {
     return list.slice(-limit);
   }
 
+  async saveLidMapping(
+    accountId: string,
+    lidJid: string,
+    phoneJid: string,
+    phoneNumber: string | null,
+  ): Promise<void> {
+    this.memLidMap.set(`${accountId}:${lidJid}`, { phoneJid, phoneNumber });
+    const supabase = this.db();
+    if (supabase) {
+      const organizationId = await this.resolveOrganizationIdForAccount(accountId);
+      await supabase.from("whatsapp_lid_map").upsert(
+        {
+          organization_id: organizationId,
+          account_id: accountId,
+          lid_jid: lidJid,
+          phone_jid: phoneJid,
+          phone_number: phoneNumber,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "account_id,lid_jid" },
+      );
+    }
+  }
+
+  async resolveLidPhone(accountId: string, lidJid: string): Promise<string | null> {
+    const cached = this.memLidMap.get(`${accountId}:${lidJid}`);
+    if (cached?.phoneNumber) return cached.phoneNumber;
+    const supabase = this.db();
+    if (supabase) {
+      const { data } = await supabase
+        .from("whatsapp_lid_map")
+        .select("phone_jid, phone_number")
+        .eq("account_id", accountId)
+        .eq("lid_jid", lidJid)
+        .maybeSingle();
+      if (data?.phone_number) {
+        this.memLidMap.set(`${accountId}:${lidJid}`, {
+          phoneJid: String(data.phone_jid),
+          phoneNumber: String(data.phone_number),
+        });
+        return String(data.phone_number);
+      }
+    }
+    return null;
+  }
+
+  async markMessageEdited(
+    accountId: string,
+    targetMessageId: string,
+    content: string | null,
+  ): Promise<WhatsAppMessageRecord | null> {
+    const list = this.memMessages.get(accountId) || [];
+    const target = list.find((m) => m.messageId === targetMessageId || m.id === targetMessageId);
+    if (target) {
+      target.content = content;
+      target.isEdited = true;
+    }
+    const supabase = this.db();
+    if (supabase) {
+      const { data } = await supabase
+        .from("whatsapp_messages")
+        .update({ content, is_edited: true, updated_at: new Date().toISOString() })
+        .eq("account_id", accountId)
+        .eq("message_id", targetMessageId)
+        .select("*")
+        .maybeSingle();
+      if (data) return this.mapMessage(data);
+    }
+    return target ?? null;
+  }
+
+  async markMessageDeleted(
+    accountId: string,
+    targetMessageId: string,
+  ): Promise<WhatsAppMessageRecord | null> {
+    const list = this.memMessages.get(accountId) || [];
+    const target = list.find((m) => m.messageId === targetMessageId || m.id === targetMessageId);
+    if (target) {
+      target.content = "This message was deleted";
+      target.isDeleted = true;
+    }
+    const supabase = this.db();
+    if (supabase) {
+      const { data } = await supabase
+        .from("whatsapp_messages")
+        .update({
+          content: "This message was deleted",
+          is_deleted: true,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("account_id", accountId)
+        .eq("message_id", targetMessageId)
+        .select("*")
+        .maybeSingle();
+      if (data) return this.mapMessage(data);
+    }
+    return target ?? null;
+  }
+
   async touchChat(
     accountId: string,
     remoteJid: string,
@@ -387,6 +497,10 @@ export class WhatsAppRepository {
       incrementUnread?: boolean;
       resetUnread?: boolean;
       unreadDelta?: number;
+      chatName?: string | null;
+      isGroup?: boolean;
+      resolvedPhone?: string | null;
+      lidJid?: string | null;
     },
   ): Promise<WhatsAppChatRecord> {
     const list = this.memChats.get(accountId) || [];
@@ -407,6 +521,10 @@ export class WhatsAppRepository {
     if (updates.contactId !== undefined) chat.contactId = updates.contactId;
     if (updates.lastMessageId !== undefined) chat.lastMessageId = updates.lastMessageId;
     if (updates.lastMessageAt !== undefined) chat.lastMessageAt = updates.lastMessageAt;
+    if (updates.chatName !== undefined) chat.chatName = updates.chatName;
+    if (updates.isGroup !== undefined) chat.isGroup = updates.isGroup;
+    if (updates.resolvedPhone !== undefined) chat.resolvedPhone = updates.resolvedPhone;
+    if (updates.lidJid !== undefined) chat.lidJid = updates.lidJid;
     if (updates.resetUnread) chat.unreadCount = 0;
     else if (updates.unreadDelta !== undefined) {
       chat.unreadCount = Math.max(0, chat.unreadCount + updates.unreadDelta);
@@ -429,6 +547,12 @@ export class WhatsAppRepository {
             last_message_id: chat.lastMessageId,
             last_message_at: chat.lastMessageAt,
             unread_count: chat.unreadCount,
+            ...(chat.chatName !== undefined ? { chat_name: chat.chatName } : {}),
+            ...(chat.isGroup !== undefined ? { is_group: chat.isGroup } : {}),
+            ...(chat.resolvedPhone !== undefined
+              ? { resolved_phone: chat.resolvedPhone }
+              : {}),
+            ...(chat.lidJid !== undefined ? { lid_jid: chat.lidJid } : {}),
             updated_at: new Date().toISOString(),
           },
           { onConflict: "account_id,remote_jid" },
@@ -761,6 +885,14 @@ export class WhatsAppRepository {
       mediaUrl: row.media_url ? String(row.media_url) : null,
       status: String(row.status ?? "pending"),
       timestamp: String(row.timestamp),
+      ...(row.sender_jid ? { senderJid: String(row.sender_jid) } : {}),
+      ...(row.sender_name ? { senderName: String(row.sender_name) } : {}),
+      ...(row.quoted_message_id
+        ? { quotedMessageId: String(row.quoted_message_id) }
+        : {}),
+      ...(row.quoted_content ? { quotedContent: String(row.quoted_content) } : {}),
+      ...(row.is_edited !== undefined ? { isEdited: Boolean(row.is_edited) } : {}),
+      ...(row.is_deleted !== undefined ? { isDeleted: Boolean(row.is_deleted) } : {}),
     };
   }
 
@@ -776,6 +908,22 @@ export class WhatsAppRepository {
       lastMessageId: row.last_message_id ? String(row.last_message_id) : null,
       lastMessageAt: row.last_message_at ? String(row.last_message_at) : null,
       unreadCount: Number(row.unread_count ?? 0),
+      ...(row.assigned_user_id
+        ? { assignedUserId: String(row.assigned_user_id) }
+        : {}),
+      ...(row.status
+        ? { status: row.status as "Open" | "Closed" | "Archived" }
+        : {}),
+      ...(Array.isArray(row.labels)
+        ? { labels: row.labels.map(String) }
+        : {}),
+      ...(row.chat_name ? { chatName: String(row.chat_name) } : {}),
+      ...(row.is_group !== undefined ? { isGroup: Boolean(row.is_group) } : {}),
+      ...(row.resolved_phone ? { resolvedPhone: String(row.resolved_phone) } : {}),
+      ...(row.lid_jid ? { lidJid: String(row.lid_jid) } : {}),
+      ...(row.priority
+        ? { priority: row.priority as "Normal" | "High" | "Urgent" }
+        : {}),
     };
   }
 

@@ -17,6 +17,11 @@ import {
   type ChatListOptions,
   type MessageListOptions,
 } from "./whatsapp.repository";
+import {
+  formatPhoneDisplay,
+  parseBaileysMessage,
+  resolveDisplayName,
+} from "./whatsapp-message-parser";
 import type {
   WhatsAppAccountRecord,
   WhatsAppChatRecord,
@@ -51,8 +56,11 @@ interface IncomingMessageShape {
   key?: {
     id?: string;
     remoteJid?: string;
+    remoteJidAlt?: string;
+    participant?: string;
     fromMe?: boolean;
   };
+  pushName?: string;
   message?: any;
   messageTimestamp?: number | { toNumber?: () => number } | LongLike;
 }
@@ -96,34 +104,6 @@ function timestampOf(message: IncomingMessageShape): string {
     : new Date().toISOString();
 }
 
-function messageContent(message: any): {
-  type: string;
-  content: string | null;
-} {
-  if (!message) return { type: "unknown", content: null };
-  if (typeof message.conversation === "string") {
-    return { type: "text", content: message.conversation };
-  }
-  if (typeof message.extendedTextMessage?.text === "string") {
-    return { type: "text", content: message.extendedTextMessage.text };
-  }
-  const caption =
-    message.imageMessage?.caption ??
-    message.videoMessage?.caption ??
-    message.documentMessage?.caption;
-  if (typeof caption === "string") {
-    return { type: "media", content: caption };
-  }
-  const mediaType = [
-    "imageMessage",
-    "videoMessage",
-    "audioMessage",
-    "documentMessage",
-    "stickerMessage",
-  ].find((key) => Boolean(message[key]));
-  return { type: mediaType ? "media" : "unknown", content: null };
-}
-
 /**
  * Manages independent @whiskeysockets/baileys sockets per WhatsApp account.
  *
@@ -137,6 +117,7 @@ export class WhatsAppManager extends EventEmitter {
   private readonly idempotencyMap = new Map<string, WhatsAppMessageRecord>();
   private readonly accountLockProvider: AccountLockProvider =
     new InMemoryAccountLockProvider();
+  private readonly groupSubjectCache = new Map<string, string>();
   private initialized = false;
   private shuttingDown = false;
 
@@ -959,6 +940,110 @@ export class WhatsAppManager extends EventEmitter {
     runtime.qrExpiresAt = null;
   }
 
+  private async resolveChatIdentity(
+    runtime: AccountRuntime,
+    message: IncomingMessageShape,
+    remoteJid: string,
+  ): Promise<{
+    isGroup: boolean;
+    groupSubject: string | null;
+    resolvedPhone: string | null;
+    lidJid: string | null;
+    contactId: string | null;
+    chatName: string;
+  }> {
+    const isGroup = remoteJid.endsWith("@g.us");
+    let groupSubject: string | null = null;
+    if (isGroup) {
+      const cacheKey = `${runtime.account.id}:${remoteJid}`;
+      groupSubject = this.groupSubjectCache.get(cacheKey) ?? null;
+      if (!groupSubject && typeof runtime.socket?.groupMetadata === "function") {
+        try {
+          const meta = await runtime.socket.groupMetadata(remoteJid);
+          if (typeof meta?.subject === "string" && meta.subject.trim()) {
+            const subject = meta.subject.trim();
+            groupSubject = subject;
+            this.groupSubjectCache.set(cacheKey, subject);
+          }
+        } catch {
+          // Group metadata fetch is best-effort.
+        }
+      }
+      return {
+        isGroup: true,
+        groupSubject,
+        resolvedPhone: null,
+        lidJid: null,
+        contactId: null,
+        chatName: resolveDisplayName({ jid: remoteJid, groupSubject }),
+      };
+    }
+
+    const isLid = remoteJid.endsWith("@lid");
+    let resolvedPhone: string | null = null;
+    if (isLid) {
+      const altJid = message.key?.remoteJidAlt;
+      if (typeof altJid === "string" && !altJid.endsWith("@lid")) {
+        resolvedPhone = phoneFromJid(altJid) || null;
+        if (resolvedPhone) {
+          await whatsappRepository.saveLidMapping(
+            runtime.account.id,
+            remoteJid,
+            altJid,
+            resolvedPhone,
+          );
+        }
+      }
+      if (!resolvedPhone) {
+        const lidMapper = runtime.socket?.signalRepository?.lidMapping;
+        if (typeof lidMapper?.getPNForLID === "function") {
+          try {
+            const pnJid = await lidMapper.getPNForLID(remoteJid);
+            if (typeof pnJid === "string" && !pnJid.endsWith("@lid")) {
+              resolvedPhone = phoneFromJid(pnJid) || null;
+              if (resolvedPhone) {
+                await whatsappRepository.saveLidMapping(
+                  runtime.account.id,
+                  remoteJid,
+                  pnJid,
+                  resolvedPhone,
+                );
+              }
+            }
+          } catch {
+            // LID lookup is best-effort.
+          }
+        }
+      }
+      if (!resolvedPhone) {
+        resolvedPhone = await whatsappRepository.resolveLidPhone(
+          runtime.account.id,
+          remoteJid,
+        );
+      }
+    } else {
+      resolvedPhone = phoneFromJid(remoteJid) || null;
+    }
+
+    const contactId = resolvedPhone
+      ? await whatsappRepository.findContactIdByPhone(resolvedPhone)
+      : null;
+    const chatName = resolveDisplayName({
+      jid: remoteJid,
+      pushName: message.pushName ?? null,
+      resolvedPhone: formatPhoneDisplay(resolvedPhone),
+    });
+
+    return {
+      isGroup: false,
+      groupSubject: null,
+      resolvedPhone,
+      lidJid: isLid ? remoteJid : null,
+      contactId,
+      chatName,
+    };
+  }
+
   private async handleMessagesUpsert(
     runtime: AccountRuntime,
     payload: MessagesUpsertPayload,
@@ -977,24 +1062,72 @@ export class WhatsAppManager extends EventEmitter {
       }
 
       try {
-        const { type, content } = messageContent(message.message);
-        const timestamp = timestampOf(message);
-        const contactId =
-          await whatsappRepository.findContactIdByPhone(
-            phoneFromJid(remoteJid),
+        const parsed = parseBaileysMessage(message.message);
+        if (parsed.skip) continue;
+
+        if (parsed.isDeleted && parsed.deletedTargetId) {
+          const deleted = await whatsappRepository.markMessageDeleted(
+            runtime.account.id,
+            parsed.deletedTargetId,
           );
+          if (deleted) {
+            this.emit("whatsapp:message:updated", {
+              accountId: runtime.account.id,
+              userId: runtime.account.userId,
+              message: deleted,
+              status: deleted.status,
+            });
+          }
+          continue;
+        }
+
+        if (parsed.isEdited && parsed.editedTargetId) {
+          const edited = await whatsappRepository.markMessageEdited(
+            runtime.account.id,
+            parsed.editedTargetId,
+            parsed.content,
+          );
+          if (edited) {
+            this.emit("whatsapp:message:updated", {
+              accountId: runtime.account.id,
+              userId: runtime.account.userId,
+              message: edited,
+              status: edited.status,
+            });
+          }
+          continue;
+        }
+
+        const timestamp = timestampOf(message);
+        const identity = await this.resolveChatIdentity(
+          runtime,
+          message,
+          remoteJid,
+        );
+        const senderJid = message.key?.participant ?? remoteJid;
+        const senderName =
+          typeof message.pushName === "string" && message.pushName.trim()
+            ? message.pushName.trim()
+            : null;
+
         const record: WhatsAppMessageRecord = {
           id: randomUUID(),
           accountId: runtime.account.id,
-          contactId,
+          contactId: identity.contactId,
           remoteJid,
           messageId,
           direction: "inbound",
-          messageType: type,
-          content,
+          messageType: parsed.type,
+          content: parsed.content,
           mediaUrl: null,
           status: "received",
           timestamp,
+          senderJid,
+          senderName,
+          quotedMessageId: parsed.quotedMessageId ?? null,
+          quotedContent: parsed.quotedContent ?? null,
+          isEdited: Boolean(parsed.isEdited),
+          isDeleted: false,
         };
 
         const inserted = await whatsappRepository.insertMessage(record);
@@ -1007,7 +1140,11 @@ export class WhatsAppManager extends EventEmitter {
             lastMessageId: messageId,
             lastMessageAt: timestamp,
             unreadDelta: payload.type === "notify" ? 1 : 0,
-            contactId,
+            contactId: identity.contactId,
+            chatName: identity.chatName,
+            isGroup: identity.isGroup,
+            resolvedPhone: identity.resolvedPhone,
+            lidJid: identity.lidJid,
           },
         );
 

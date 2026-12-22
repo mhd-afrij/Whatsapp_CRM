@@ -33,6 +33,12 @@ export interface WhatsAppMessageRecord {
   mediaUrl: string | null;
   status: string;
   timestamp: string;
+  senderJid?: string | null;
+  senderName?: string | null;
+  quotedMessageId?: string | null;
+  quotedContent?: string | null;
+  isEdited?: boolean;
+  isDeleted?: boolean;
 }
 
 export interface WhatsAppChatRecord {
@@ -47,6 +53,11 @@ export interface WhatsAppChatRecord {
   assignedUserId?: string | null;
   status?: "Open" | "Closed" | "Archived";
   labels?: string[];
+  chatName?: string | null;
+  isGroup?: boolean;
+  resolvedPhone?: string | null;
+  lidJid?: string | null;
+  priority?: "Normal" | "High" | "Urgent";
 }
 
 export interface WhatsAppChatNoteRecord {
