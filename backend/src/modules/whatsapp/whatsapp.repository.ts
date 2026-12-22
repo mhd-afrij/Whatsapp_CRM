@@ -1,4 +1,9 @@
+import { randomUUID } from "node:crypto";
+import { env } from "../../config/env";
 import { getSupabaseAdminClient, isSupabaseAdminConfigured } from "../../config/supabase";
+import { crmRepository } from "../../db/crm.repository";
+import { AppError } from "../auth/errors";
+import { phonesMatch } from "./phone";
 import type {
   WhatsAppAccountRecord,
   WhatsAppChatRecord,
@@ -11,14 +16,58 @@ export interface WhatsAppSessionRow {
   version: number;
 }
 
+export interface WhatsAppOutboxRecord {
+  id: string;
+  accountId: string;
+  contactId: string | null;
+  recipient: string;
+  messageType: string;
+  payload: Record<string, unknown>;
+  status: "pending" | "processing" | "sent" | "failed";
+  attempts: number;
+  nextRetryAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WhatsAppEventRecord {
+  id: string;
+  accountId: string;
+  eventType: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface MessageListOptions {
+  remoteJid?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface ChatListOptions {
+  limit?: number;
+  offset?: number;
+}
+
 export class WhatsAppRepository {
   private memAccounts = new Map<string, WhatsAppAccountRecord>();
   private memSessions = new Map<string, WhatsAppSessionRow>();
   private memMessages = new Map<string, WhatsAppMessageRecord[]>();
   private memChats = new Map<string, WhatsAppChatRecord[]>();
 
+  private memOutbox = new Map<string, WhatsAppOutboxRecord[]>();
+  private memEvents = new Map<string, WhatsAppEventRecord[]>();
+
   private db() {
-    return isSupabaseAdminConfigured() ? getSupabaseAdminClient() : null;
+    const configured = isSupabaseAdminConfigured();
+    if (!configured && env.NODE_ENV === "production") {
+      throw new AppError(
+        503,
+        "db_not_configured",
+        "Database persistence is not configured",
+      );
+    }
+    return configured ? getSupabaseAdminClient() : null;
   }
 
   async listAccounts(userId: string): Promise<WhatsAppAccountRecord[]> {
@@ -153,8 +202,27 @@ export class WhatsAppRepository {
     }
   }
 
-  async findContactIdByPhone(_phone: string): Promise<string | null> {
-    return null;
+  async findContactIdByPhone(phone: string): Promise<string | null> {
+    if (!phone.trim()) return null;
+    const supabase = this.db();
+    if (supabase) {
+      const { data, error } = await supabase
+        .from("crm_contacts")
+        .select("id, phone, whatsapp_id")
+        .limit(500);
+      if (!error && data) {
+        const match = data.find(
+          (row) =>
+            phonesMatch(String(row.phone ?? ""), phone) ||
+            phonesMatch(String(row.whatsapp_id ?? ""), phone),
+        );
+        if (match?.id) return String(match.id);
+      }
+    }
+
+    const contacts = await crmRepository.listContacts();
+    const localMatch = contacts.find((c) => phonesMatch(c.phone, phone));
+    return localMatch?.id ?? null;
   }
 
   async insertMessage(msg: WhatsAppMessageRecord): Promise<boolean> {
@@ -214,8 +282,43 @@ export class WhatsAppRepository {
     return this.updateMessage(accountId, messageId, { status });
   }
 
-  async listMessages(accountId: string, _userId?: string): Promise<WhatsAppMessageRecord[]> {
-    return this.memMessages.get(accountId) || [];
+  async listMessages(
+    accountId: string,
+    _userId?: string,
+    options: MessageListOptions = {},
+  ): Promise<WhatsAppMessageRecord[]> {
+    const limit = Math.min(Math.max(options.limit ?? 100, 1), 500);
+    const supabase = this.db();
+    if (supabase) {
+      let query = supabase
+        .from("whatsapp_messages")
+        .select("*")
+        .eq("account_id", accountId)
+        .order("timestamp", { ascending: false })
+        .limit(limit);
+
+      if (options.remoteJid) {
+        query = query.eq("remote_jid", options.remoteJid);
+      }
+      if (options.cursor) {
+        query = query.lt("timestamp", options.cursor);
+      }
+
+      const { data, error } = await query;
+      if (error) {
+        throw new AppError(500, "db_error", "Failed to load WhatsApp messages");
+      }
+      return (data ?? []).map(this.mapMessage).reverse();
+    }
+
+    let list = [...(this.memMessages.get(accountId) || [])];
+    if (options.remoteJid) {
+      list = list.filter((m) => m.remoteJid === options.remoteJid);
+    }
+    if (options.cursor) {
+      list = list.filter((m) => m.timestamp < options.cursor!);
+    }
+    return list.slice(-limit);
   }
 
   async touchChat(
@@ -234,7 +337,7 @@ export class WhatsAppRepository {
     let chat = list.find((c) => c.remoteJid === remoteJid);
     if (!chat) {
       chat = {
-        id: crypto.randomUUID(),
+        id: randomUUID(),
         accountId,
         remoteJid,
         contactId: updates.contactId ?? null,
@@ -252,11 +355,226 @@ export class WhatsAppRepository {
     else if (updates.unreadDelta !== undefined) {
       chat.unreadCount = Math.max(0, chat.unreadCount + updates.unreadDelta);
     } else if (updates.incrementUnread) chat.unreadCount += 1;
+
+    const supabase = this.db();
+    if (supabase) {
+      const { data, error } = await supabase
+        .from("whatsapp_chats")
+        .upsert(
+          {
+            id: chat.id,
+            account_id: accountId,
+            remote_jid: remoteJid,
+            contact_id: chat.contactId,
+            last_message_id: chat.lastMessageId,
+            last_message_at: chat.lastMessageAt,
+            unread_count: chat.unreadCount,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "account_id,remote_jid" },
+        )
+        .select("*")
+        .single();
+      if (error) {
+        throw new AppError(500, "db_error", "Failed to persist WhatsApp chat");
+      }
+      if (data) {
+        return this.mapChat(data);
+      }
+    }
     return chat;
   }
 
-  async listChats(accountId: string, _userId?: string): Promise<WhatsAppChatRecord[]> {
-    return this.memChats.get(accountId) || [];
+  async listChats(
+    accountId: string,
+    _userId?: string,
+    options: ChatListOptions = {},
+  ): Promise<WhatsAppChatRecord[]> {
+    const limit = Math.min(Math.max(options.limit ?? 100, 1), 500);
+    const offset = Math.max(options.offset ?? 0, 0);
+    const supabase = this.db();
+    if (supabase) {
+      const { data, error } = await supabase
+        .from("whatsapp_chats")
+        .select("*")
+        .eq("account_id", accountId)
+        .order("last_message_at", { ascending: false, nullsFirst: false })
+        .range(offset, offset + limit - 1);
+      if (error) {
+        throw new AppError(500, "db_error", "Failed to load WhatsApp chats");
+      }
+      return (data ?? []).map(this.mapChat);
+    }
+
+    const list = [...(this.memChats.get(accountId) || [])].sort((a, b) =>
+      (b.lastMessageAt ?? "").localeCompare(a.lastMessageAt ?? ""),
+    );
+    return list.slice(offset, offset + limit);
+  }
+
+  async enqueueOutbox(
+    entry: Omit<WhatsAppOutboxRecord, "id" | "createdAt" | "updatedAt">,
+  ): Promise<WhatsAppOutboxRecord> {
+    const now = new Date().toISOString();
+    const record: WhatsAppOutboxRecord = {
+      ...entry,
+      id: randomUUID(),
+      createdAt: now,
+      updatedAt: now,
+    };
+    const list = this.memOutbox.get(entry.accountId) || [];
+    list.push(record);
+    this.memOutbox.set(entry.accountId, list);
+
+    const supabase = this.db();
+    if (supabase) {
+      await supabase.from("whatsapp_outbox").insert({
+        id: record.id,
+        account_id: record.accountId,
+        contact_id: record.contactId,
+        recipient: record.recipient,
+        message_type: record.messageType,
+        payload: record.payload,
+        status: record.status,
+        attempts: record.attempts,
+        next_retry_at: record.nextRetryAt,
+        created_at: record.createdAt,
+        updated_at: record.updatedAt,
+      });
+    }
+    return record;
+  }
+
+  async updateOutbox(
+    accountId: string,
+    id: string,
+    patch: Partial<Pick<WhatsAppOutboxRecord, "status" | "attempts" | "nextRetryAt">>,
+  ): Promise<void> {
+    const list = this.memOutbox.get(accountId) || [];
+    const target = list.find((o) => o.id === id);
+    if (target) {
+      Object.assign(target, patch, { updatedAt: new Date().toISOString() });
+    }
+    const supabase = this.db();
+    if (supabase) {
+      await supabase
+        .from("whatsapp_outbox")
+        .update({
+          ...(patch.status !== undefined ? { status: patch.status } : {}),
+          ...(patch.attempts !== undefined ? { attempts: patch.attempts } : {}),
+          ...(patch.nextRetryAt !== undefined ? { next_retry_at: patch.nextRetryAt } : {}),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", id);
+    }
+  }
+
+  async listPendingOutbox(accountId: string): Promise<WhatsAppOutboxRecord[]> {
+    const now = new Date().toISOString();
+    const list = this.memOutbox.get(accountId) || [];
+    return list.filter(
+      (o) => o.status === "pending" && (!o.nextRetryAt || o.nextRetryAt <= now),
+    );
+  }
+
+  async recordEvent(
+    accountId: string,
+    eventType: string,
+    payload: Record<string, unknown> = {},
+  ): Promise<WhatsAppEventRecord> {
+    const record: WhatsAppEventRecord = {
+      id: randomUUID(),
+      accountId,
+      eventType,
+      payload,
+      createdAt: new Date().toISOString(),
+    };
+    const list = this.memEvents.get(accountId) || [];
+    list.unshift(record);
+    if (list.length > 50) list.length = 50;
+    this.memEvents.set(accountId, list);
+
+    const supabase = this.db();
+    if (supabase) {
+      await supabase.from("whatsapp_events").insert({
+        id: record.id,
+        account_id: record.accountId,
+        event_type: record.eventType,
+        payload: record.payload,
+        created_at: record.createdAt,
+      });
+    }
+    return record;
+  }
+
+  async listEvents(accountId: string, limit = 20): Promise<WhatsAppEventRecord[]> {
+    const supabase = this.db();
+    if (supabase) {
+      const { data } = await supabase
+        .from("whatsapp_events")
+        .select("*")
+        .eq("account_id", accountId)
+        .order("created_at", { ascending: false })
+        .limit(limit);
+      if (data) {
+        return data.map((row) => ({
+          id: String(row.id),
+          accountId: String(row.account_id),
+          eventType: String(row.event_type),
+          payload: (row.payload as Record<string, unknown>) ?? {},
+          createdAt: String(row.created_at),
+        }));
+      }
+    }
+    return (this.memEvents.get(accountId) || []).slice(0, limit);
+  }
+
+  async getAccountStats(accountId: string): Promise<{
+    totalMessages: number;
+    inboundCount: number;
+    outboundCount: number;
+    activeChats: number;
+  }> {
+    const [messages, chats] = await Promise.all([
+      this.listMessages(accountId, undefined, { limit: 500 }),
+      this.listChats(accountId, undefined, { limit: 500 }),
+    ]);
+    const inboundCount = messages.filter((m) => m.direction === "inbound").length;
+    const outboundCount = messages.filter((m) => m.direction === "outbound").length;
+    return {
+      totalMessages: messages.length,
+      inboundCount,
+      outboundCount,
+      activeChats: chats.length,
+    };
+  }
+
+  private mapMessage(row: Record<string, unknown>): WhatsAppMessageRecord {
+    return {
+      id: String(row.id),
+      accountId: String(row.account_id),
+      contactId: row.contact_id ? String(row.contact_id) : null,
+      remoteJid: String(row.remote_jid),
+      messageId: String(row.message_id),
+      direction: row.direction as "inbound" | "outbound",
+      messageType: String(row.message_type ?? "text"),
+      content: row.content ? String(row.content) : null,
+      mediaUrl: row.media_url ? String(row.media_url) : null,
+      status: String(row.status ?? "pending"),
+      timestamp: String(row.timestamp),
+    };
+  }
+
+  private mapChat(row: Record<string, unknown>): WhatsAppChatRecord {
+    return {
+      id: String(row.id),
+      accountId: String(row.account_id),
+      remoteJid: String(row.remote_jid),
+      contactId: row.contact_id ? String(row.contact_id) : null,
+      lastMessageId: row.last_message_id ? String(row.last_message_id) : null,
+      lastMessageAt: row.last_message_at ? String(row.last_message_at) : null,
+      unreadCount: Number(row.unread_count ?? 0),
+    };
   }
 
   private mapAccount(row: Record<string, unknown>): WhatsAppAccountRecord {

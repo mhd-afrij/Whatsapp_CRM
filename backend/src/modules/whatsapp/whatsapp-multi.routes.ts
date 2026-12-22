@@ -1,7 +1,8 @@
 import { Router, type Request, type Response } from "express";
 
 import { apiRateLimiter } from "../../middleware/rate-limit";
-import { requireAuth } from "../auth/auth.middleware";
+import { requireAuth, requirePermission } from "../auth/auth.middleware";
+import { mediaService } from "../media/media.service";
 import { whatsappManager } from "./whatsapp.manager";
 
 export const whatsappMultiRouter = Router();
@@ -210,6 +211,40 @@ whatsappMultiRouter.get(
 );
 
 whatsappMultiRouter.get(
+  "/accounts/:accountId/details",
+  requirePermission("whatsapp.accounts.view"),
+  async (request: Request, response: Response) => {
+    const details = await whatsappManager.getAccountDetails(
+      String(request.params.accountId),
+      getUserId(request),
+    );
+    if (!details) {
+      notFound(response);
+      return;
+    }
+    response.json({ data: details });
+  },
+);
+
+whatsappMultiRouter.post(
+  "/accounts/:accountId/qr/refresh",
+  requirePermission("whatsapp.accounts.manage"),
+  async (request: Request, response: Response) => {
+    const accountId = String(request.params.accountId);
+    const userId = getUserId(request);
+    const existing = await whatsappManager.getAccountForUser(accountId, userId);
+    if (!existing) {
+      notFound(response);
+      return;
+    }
+    await whatsappManager.disconnectAccount(accountId, userId);
+    await whatsappManager.connectAccount(accountId, userId);
+    const state = whatsappManager.getQrState(accountId, userId);
+    response.json({ data: state });
+  },
+);
+
+whatsappMultiRouter.get(
   "/accounts/:accountId/qr",
   async (request: Request, response: Response) => {
     const state = whatsappManager.getQrState(
@@ -233,8 +268,46 @@ whatsappMultiRouter.get(
       notFound(response);
       return;
     }
-    response.json({ data: await whatsappManager.listChats(accountId, userId) });
+    const limit =
+      typeof request.query.limit === "string"
+        ? Number(request.query.limit)
+        : undefined;
+    const offset =
+      typeof request.query.offset === "string"
+        ? Number(request.query.offset)
+        : undefined;
+    response.json({
+      data: await whatsappManager.listChats(accountId, userId, {
+        ...(limit !== undefined && Number.isFinite(limit) ? { limit } : {}),
+        ...(offset !== undefined && Number.isFinite(offset) ? { offset } : {}),
+      }),
+    });
   },
+);
+
+async function handleMarkChatRead(request: Request, response: Response) {
+  const accountId = String(request.params.accountId);
+  const remoteJid = decodeURIComponent(String(request.params.remoteJid));
+  const chat = await whatsappManager.markChatRead(
+    accountId,
+    getUserId(request),
+    remoteJid,
+  );
+  if (!chat) {
+    notFound(response);
+    return;
+  }
+  response.json({ data: chat });
+}
+
+whatsappMultiRouter.post(
+  "/accounts/:accountId/chats/:remoteJid/read",
+  handleMarkChatRead,
+);
+
+whatsappMultiRouter.patch(
+  "/accounts/:accountId/chats/:remoteJid/read",
+  handleMarkChatRead,
 );
 
 whatsappMultiRouter.get(
@@ -246,8 +319,24 @@ whatsappMultiRouter.get(
       notFound(response);
       return;
     }
+    const remoteJid =
+      typeof request.query.remoteJid === "string"
+        ? request.query.remoteJid
+        : undefined;
+    const cursor =
+      typeof request.query.cursor === "string"
+        ? request.query.cursor
+        : undefined;
+    const limit =
+      typeof request.query.limit === "string"
+        ? Number(request.query.limit)
+        : undefined;
     response.json({
-      data: await whatsappManager.listMessages(accountId, userId),
+      data: await whatsappManager.listMessages(accountId, userId, {
+        ...(remoteJid ? { remoteJid } : {}),
+        ...(cursor ? { cursor } : {}),
+        ...(limit !== undefined && Number.isFinite(limit) ? { limit } : {}),
+      }),
     });
   },
 );
@@ -255,13 +344,35 @@ whatsappMultiRouter.get(
 whatsappMultiRouter.post(
   "/accounts/:accountId/messages",
   async (request: Request, response: Response) => {
-    const { to, text } = request.body || {};
-    if (typeof to !== "string" || typeof text !== "string" || !to.trim() || !text.trim()) {
+    const { to, text, idempotencyKey, queueIfOffline, media } =
+      request.body || {};
+    if (
+      typeof to !== "string" ||
+      typeof text !== "string" ||
+      !to.trim() ||
+      !text.trim()
+    ) {
       response.status(400).json({
         error: "'to' and 'text' are required",
         code: "bad_request",
       });
       return;
+    }
+
+    if (media && typeof media === "object") {
+      const m = media as { name?: string; mimeType?: string; size?: number };
+      const check = await mediaService.validateUpload(
+        String(m.name ?? "attachment"),
+        String(m.mimeType ?? "application/octet-stream"),
+        Number(m.size ?? 0),
+      );
+      if (!check.ok) {
+        response.status(400).json({
+          error: check.reason ?? "Invalid media attachment",
+          code: "invalid_media",
+        });
+        return;
+      }
     }
 
     // Errors (404/409/502) are AppErrors and reach the shared error handler.
@@ -270,7 +381,15 @@ whatsappMultiRouter.post(
       getUserId(request),
       to.trim(),
       text,
+      {
+        ...(typeof idempotencyKey === "string" && idempotencyKey.trim()
+          ? { idempotencyKey: idempotencyKey.trim() }
+          : {}),
+        ...(typeof queueIfOffline === "boolean" ? { queueIfOffline } : {}),
+      },
     );
-    response.status(201).json({ data: message });
+    response.status(message.status === "queued" ? 202 : 201).json({
+      data: message,
+    });
   },
 );

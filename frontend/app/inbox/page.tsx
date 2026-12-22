@@ -42,18 +42,31 @@ const FILTER_TABS: FilterTab[] = [
   "Closed",
 ];
 
+interface InboxConversation extends CrmConversation {
+  accountId?: string;
+  accountName?: string;
+  remoteJid?: string;
+}
+
+interface InboxWhatsAppAccount {
+  id: string;
+  name: string;
+  status: string;
+  phoneNumber: string | null;
+}
+
 export default function SharedInboxPage() {
   const [activeFilter, setActiveFilter] = useState<FilterTab>("All");
   const [searchQuery, setSearchQuery] = useState("");
-  const [conversations, setConversations] = useState<CrmConversation[]>([]);
+  const [accounts, setAccounts] = useState<InboxWhatsAppAccount[]>([]);
+  const [accountFilter, setAccountFilter] = useState<string>("all");
+  const [conversations, setConversations] = useState<InboxConversation[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
   const [draft, setDraft] = useState("");
   const [isPrivateNoteMode, setIsPrivateNoteMode] = useState(false);
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [mobileShowThread, setMobileShowThread] = useState(false);
-  const [connectedAccountId, setConnectedAccountId] = useState<string | null>(null);
-  const [connectionStatus, setConnectionStatus] = useState<string>("DISCONNECTED");
   const [sendError, setSendError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -61,98 +74,103 @@ export default function SharedInboxPage() {
 
     async function loadInbox() {
       const waResult = await apiRequest<{
-        data: Array<{ id: string; name: string; status: string }>;
+        data: InboxWhatsAppAccount[];
       }>("/api/whatsapp/accounts")
         .then(async (accRes) => {
-          const accounts = accRes.data || [];
-          const target =
-            accounts.find((a) => a.status === "CONNECTED") || accounts[0];
-          if (!target) return { accountId: null, items: [] as CrmConversation[] };
-
-          const [chatsRes, msgsRes] = await Promise.all([
-            apiRequest<{
-              data: Array<{
-                id: string;
-                remoteJid: string;
-                lastMessageAt: string | null;
-                unreadCount: number;
-              }>;
-            }>(`/api/whatsapp/accounts/${target.id}/chats`).catch(() => ({ data: [] })),
-            apiRequest<{
-              data: Array<{
-                id: string;
-                remoteJid: string;
-                direction: "inbound" | "outbound";
-                content: string | null;
-                timestamp: string;
-              }>;
-            }>(`/api/whatsapp/accounts/${target.id}/messages`).catch(() => ({ data: [] })),
-          ]);
+          const accList = accRes.data || [];
+          if (accList.length === 0) {
+            return { accounts: [] as InboxWhatsAppAccount[], items: [] as InboxConversation[] };
+          }
 
           const normalizePhone = (jid: string) => jid.replace(/:\d+@.*|@.*/, "");
+          const allConvs: InboxConversation[] = [];
 
-          const msgsByPhone = new Map<string, ThreadMessage[]>();
-          for (const m of msgsRes.data || []) {
-            const phone = normalizePhone(m.remoteJid);
-            const list = msgsByPhone.get(phone) || [];
-            if (!list.some((x) => x.id === m.id)) {
-              list.push({
-                id: m.id,
-                kind: m.direction === "outbound" ? "outgoing" : "incoming",
-                text: m.content || "",
-                time: new Date(m.timestamp).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                }),
-              });
-            }
-            msgsByPhone.set(phone, list);
-          }
+          await Promise.all(
+            accList.map(async (account) => {
+              const [chatsRes, msgsRes] = await Promise.all([
+                apiRequest<{
+                  data: Array<{
+                    id: string;
+                    remoteJid: string;
+                    lastMessageAt: string | null;
+                    unreadCount: number;
+                  }>;
+                }>(`/api/whatsapp/accounts/${account.id}/chats`).catch(() => ({ data: [] })),
+                apiRequest<{
+                  data: Array<{
+                    id: string;
+                    remoteJid: string;
+                    direction: "inbound" | "outbound";
+                    content: string | null;
+                    timestamp: string;
+                  }>;
+                }>(`/api/whatsapp/accounts/${account.id}/messages`).catch(() => ({ data: [] })),
+              ]);
 
-          const seenPhones = new Set<string>();
-          const waConvs: CrmConversation[] = [];
-          for (const chat of chatsRes.data || []) {
-            const phone = normalizePhone(chat.remoteJid);
-            if (seenPhones.has(phone)) continue;
-            seenPhones.add(phone);
-            const thread = msgsByPhone.get(phone) || [];
-            const lastMsg = thread[thread.length - 1];
-            waConvs.push({
-              id: `wa:${phone}@s.whatsapp.net`,
-              contactId: phone,
-              name: phone,
-              initials: phone.slice(-2).toUpperCase() || "WA",
-              role: "Customer",
-              phone,
-              email: "",
-              location: "WhatsApp",
-              company: target.name,
-              lastMessage: lastMsg?.text || "No messages yet",
-              time: chat.lastMessageAt
-                ? new Date(chat.lastMessageAt).toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })
-                : "",
-              unread: chat.unreadCount || 0,
-              status: "online",
-              inboxStatus: "Open",
-              assignedTo: "Alex Rivera",
-              tags: ["WhatsApp"],
-              dealSize: "$0",
-              probability: "0%",
-              stage: "Active",
-              messages: thread,
-            });
-          }
+              const msgsByJid = new Map<string, ThreadMessage[]>();
+              for (const m of msgsRes.data || []) {
+                const list = msgsByJid.get(m.remoteJid) || [];
+                if (!list.some((x) => x.id === m.id)) {
+                  list.push({
+                    id: m.id,
+                    kind: m.direction === "outbound" ? "outgoing" : "incoming",
+                    text: m.content || "",
+                    time: new Date(m.timestamp).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    }),
+                  });
+                }
+                msgsByJid.set(m.remoteJid, list);
+              }
 
-          return { accountId: target.id, items: waConvs };
+              for (const chat of chatsRes.data || []) {
+                const phone = normalizePhone(chat.remoteJid);
+                const thread = msgsByJid.get(chat.remoteJid) || [];
+                const lastMsg = thread[thread.length - 1];
+                allConvs.push({
+                  id: `wa:${account.id}:${chat.remoteJid}`,
+                  accountId: account.id,
+                  accountName: account.name,
+                  remoteJid: chat.remoteJid,
+                  contactId: phone,
+                  name: phone,
+                  initials: phone.slice(-2).toUpperCase() || "WA",
+                  role: "Customer",
+                  phone,
+                  email: "",
+                  location: "WhatsApp",
+                  company: account.name,
+                  lastMessage: lastMsg?.text || "No messages yet",
+                  time: chat.lastMessageAt
+                    ? new Date(chat.lastMessageAt).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })
+                    : "",
+                  unread: chat.unreadCount || 0,
+                  status: account.status === "CONNECTED" ? "online" : "offline",
+                  inboxStatus: "Open",
+                  assignedTo: "Unassigned",
+                  tags: ["WhatsApp", account.name],
+                  dealSize: "$0",
+                  probability: "0%",
+                  stage: "Active",
+                  messages: thread,
+                });
+              }
+            }),
+          );
+
+          return { accounts: accList, items: allConvs };
         })
-        .catch(() => ({ accountId: null, items: [] as CrmConversation[] }));
+        .catch(() => ({
+          accounts: [] as InboxWhatsAppAccount[],
+          items: [] as InboxConversation[],
+        }));
 
       if (!active) return;
-      setConnectedAccountId(waResult.accountId);
-      setConnectionStatus(waResult.accountId ? "CONNECTED" : "DISCONNECTED");
+      setAccounts(waResult.accounts);
       setConversations(waResult.items);
       if (waResult.items.length > 0) {
         setSelectedId((prev) => prev || waResult.items[0].id);
@@ -168,9 +186,10 @@ export default function SharedInboxPage() {
 
   useWhatsAppRealtime({
     onMessage: (payload) => {
-      if (!connectedAccountId || payload.accountId !== connectedAccountId) return;
+      const account = accounts.find((a) => a.id === payload.accountId);
+      if (!account) return;
       const phone = payload.message.remoteJid.replace(/:\d+@.*|@.*/, "");
-      const convId = `wa:${phone}@s.whatsapp.net`;
+      const convId = `wa:${payload.accountId}:${payload.message.remoteJid}`;
       const newMsg: ThreadMessage = {
         id: payload.message.id,
         kind: payload.message.direction === "outbound" ? "outgoing" : "incoming",
@@ -186,6 +205,9 @@ export default function SharedInboxPage() {
           return [
             {
               id: convId,
+              accountId: payload.accountId,
+              accountName: account.name,
+              remoteJid: payload.message.remoteJid,
               contactId: phone,
               name: phone,
               initials: phone.slice(-2).toUpperCase() || "WA",
@@ -193,14 +215,14 @@ export default function SharedInboxPage() {
               phone,
               email: "",
               location: "WhatsApp",
-              company: "WhatsApp",
+              company: account.name,
               lastMessage: newMsg.text || "",
               time: newMsg.time,
               unread: payload.message.direction === "inbound" ? 1 : 0,
               status: "online",
               inboxStatus: "Open",
-              assignedTo: "Alex Rivera",
-              tags: ["WhatsApp"],
+              assignedTo: "Unassigned",
+              tags: ["WhatsApp", account.name],
               dealSize: "$0",
               probability: "0%",
               stage: "Active",
@@ -218,14 +240,28 @@ export default function SharedInboxPage() {
                   : [...c.messages, newMsg],
                 lastMessage: newMsg.text || c.lastMessage,
                 time: newMsg.time,
+                unread:
+                  payload.message.direction === "inbound" && selectedId !== convId
+                    ? c.unread + 1
+                    : c.unread,
               }
             : c,
         );
       });
     },
+    onChat: (payload) => {
+      const convId = `wa:${payload.accountId}:${payload.chat.remoteJid}`;
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === convId ? { ...c, unread: payload.chat.unreadCount } : c,
+        ),
+      );
+    },
   });
 
   const visibleConversations = conversations.filter((conv) => {
+    const matchesAccount =
+      accountFilter === "all" || conv.accountId === accountFilter;
     const matchesTab =
       activeFilter === "All" ||
       (activeFilter === "My" && conv.assignedTo !== "Unassigned") ||
@@ -238,11 +274,25 @@ export default function SharedInboxPage() {
       conv.name.toLowerCase().includes(q) ||
       conv.lastMessage.toLowerCase().includes(q) ||
       conv.tags.some((t) => t.toLowerCase().includes(q));
-    return matchesTab && matchesSearch;
+    return matchesAccount && matchesTab && matchesSearch;
   });
 
   const activeConv =
-    conversations.find((c) => c.id === selectedId) ?? conversations[0];
+    conversations.find((c) => c.id === selectedId) ?? visibleConversations[0];
+
+  async function handleSelectConversation(conv: InboxConversation) {
+    setSelectedId(conv.id);
+    setMobileShowThread(true);
+    if (conv.unread > 0 && conv.accountId && conv.remoteJid) {
+      setConversations((prev) =>
+        prev.map((c) => (c.id === conv.id ? { ...c, unread: 0 } : c)),
+      );
+      await apiRequest(
+        `/api/whatsapp/accounts/${conv.accountId}/chats/${encodeURIComponent(conv.remoteJid)}/read`,
+        { method: "POST" },
+      ).catch(() => undefined);
+    }
+  }
 
   async function handleSend() {
     if (!activeConv) return;
@@ -252,13 +302,20 @@ export default function SharedInboxPage() {
     setSending(true);
     setSendError(null);
     try {
-      if (activeConv.id.startsWith("wa:") && connectedAccountId && !isPrivateNoteMode) {
-        const jid = activeConv.id.slice(3);
+      if (
+        activeConv.accountId &&
+        activeConv.remoteJid &&
+        !isPrivateNoteMode
+      ) {
         const res = await apiRequest<{
           data: { id: string; content: string | null; timestamp: string };
-        }>(`/api/whatsapp/accounts/${connectedAccountId}/messages`, {
+        }>(`/api/whatsapp/accounts/${activeConv.accountId}/messages`, {
           method: "POST",
-          body: JSON.stringify({ to: jid, text: trimmed }),
+          body: JSON.stringify({
+            to: activeConv.remoteJid,
+            text: trimmed,
+            idempotencyKey: `${activeConv.id}:${crypto.randomUUID()}`,
+          }),
         });
         const newMsg: ThreadMessage = {
           id: res.data.id,
@@ -285,8 +342,10 @@ export default function SharedInboxPage() {
       }
 
       const kind = isPrivateNoteMode ? "note" : "outgoing";
+      const apiConvId =
+        activeConv.remoteJid ? `wa:${activeConv.remoteJid}` : activeConv.id;
       const res = await apiRequest<{ item: ThreadMessage }>(
-        `/api/v1/conversations/${activeConv.id}/messages`,
+        `/api/v1/conversations/${encodeURIComponent(apiConvId)}/messages`,
         {
           method: "POST",
           body: JSON.stringify({ kind, text: trimmed }),
@@ -344,7 +403,22 @@ export default function SharedInboxPage() {
             mobileShowThread ? "hidden md:flex" : "flex",
           )}
         >
-          <div className="p-3 border-b border-white/[0.06]">
+          <div className="p-3 border-b border-white/[0.06] space-y-2">
+            {accounts.length > 0 && (
+              <select
+                aria-label="Filter by WhatsApp account"
+                value={accountFilter}
+                onChange={(e) => setAccountFilter(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-white/[0.08] bg-[#090D16] text-[12px] text-on-surface"
+              >
+                <option value="all">All WhatsApp Accounts ({accounts.length})</option>
+                {accounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name} ({acc.status})
+                  </option>
+                ))}
+              </select>
+            )}
             <div className="flex items-center gap-1 text-[12px] leading-4 font-medium overflow-hidden">
               {FILTER_TABS.map((tab) => (
                 <button
@@ -371,10 +445,7 @@ export default function SharedInboxPage() {
                 <button
                   key={conv.id}
                   type="button"
-                  onClick={() => {
-                    setSelectedId(conv.id);
-                    setMobileShowThread(true);
-                  }}
+                  onClick={() => void handleSelectConversation(conv)}
                   className={cn(
                     "w-full text-start p-3 cursor-pointer transition-colors",
                     isSelected

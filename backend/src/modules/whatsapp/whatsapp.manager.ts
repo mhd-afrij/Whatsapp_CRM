@@ -2,12 +2,17 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 
+import { crmRepository } from "../../db/crm.repository";
 import { AppError } from "../auth/errors";
 import {
   WhatsAppAuthStore,
   type AuthStatePersistence,
 } from "./whatsapp.auth-store";
-import { whatsappRepository } from "./whatsapp.repository";
+import {
+  whatsappRepository,
+  type ChatListOptions,
+  type MessageListOptions,
+} from "./whatsapp.repository";
 import type {
   WhatsAppAccountRecord,
   WhatsAppChatRecord,
@@ -125,6 +130,7 @@ function messageContent(message: any): {
 export class WhatsAppManager extends EventEmitter {
   private readonly runtimes = new Map<string, AccountRuntime>();
   private readonly locks = new Map<string, Promise<unknown>>();
+  private readonly idempotencyMap = new Map<string, WhatsAppMessageRecord>();
   private initialized = false;
   private shuttingDown = false;
 
@@ -311,6 +317,15 @@ export class WhatsAppManager extends EventEmitter {
     };
 
     await whatsappRepository.createAccount(account);
+    await whatsappRepository.recordEvent(account.id, "account.created", {
+      name: account.name,
+    });
+    await crmRepository.addAuditLog(
+      "WA",
+      `Created WhatsApp account (${account.name})`,
+      `Account ${account.id} by user ${userId}`,
+      "WhatsApp",
+    );
     this.runtimes.set(account.id, this.createRuntime(account));
     this.emit("whatsapp:account:created", {
       accountId: account.id,
@@ -359,6 +374,12 @@ export class WhatsAppManager extends EventEmitter {
       if (!deleted) return false;
 
       this.runtimes.delete(accountId);
+      await crmRepository.addAuditLog(
+        "WA",
+        `Deleted WhatsApp account (${accountId})`,
+        `Removed by user ${userId}`,
+        "WhatsApp",
+      );
       this.emit("whatsapp:account:deleted", { accountId, userId });
       return true;
     });
@@ -497,6 +518,13 @@ export class WhatsAppManager extends EventEmitter {
       if (!runtime) return false;
       await this.stopRuntime(runtime, { clearSession: true });
       await this.setStatus(runtime, "DISCONNECTED");
+      await whatsappRepository.recordEvent(accountId, "account.unlinked", {});
+      await crmRepository.addAuditLog(
+        "WA",
+        `Unlinked WhatsApp session (${accountId})`,
+        `Unlinked by user ${userId}`,
+        "WhatsApp",
+      );
       this.emit("whatsapp:account:disconnected", {
         accountId,
         userId,
@@ -511,23 +539,81 @@ export class WhatsAppManager extends EventEmitter {
     userId: string,
     to: string,
     text: string,
+    options: { idempotencyKey?: string; queueIfOffline?: boolean } = {},
   ): Promise<WhatsAppMessageRecord> {
+    if (options.idempotencyKey) {
+      const cacheKey = `${accountId}:${options.idempotencyKey}`;
+      const existing = this.idempotencyMap.get(cacheKey);
+      if (existing) {
+        return existing;
+      }
+    }
+
     const runtime = await this.ensureRuntime(accountId, userId);
     if (!runtime) {
       throw new AppError(404, "not_found", "Account not found");
-    }
-    if (!runtime.socket || runtime.account.status !== "CONNECTED") {
-      throw new AppError(
-        409,
-        "not_connected",
-        "WhatsApp account is not connected",
-      );
     }
 
     const jid = toJid(to);
     const contactId = await whatsappRepository.findContactIdByPhone(
       phoneFromJid(jid),
     );
+
+    if (!runtime.socket || runtime.account.status !== "CONNECTED") {
+      if (!options.queueIfOffline) {
+        throw new AppError(
+          409,
+          "not_connected",
+          "WhatsApp account is not connected",
+        );
+      }
+
+      const queuedId = randomUUID();
+      const queuedRecord: WhatsAppMessageRecord = {
+        id: queuedId,
+        accountId,
+        contactId,
+        remoteJid: jid,
+        messageId: `queued:${queuedId}`,
+        direction: "outbound",
+        messageType: "text",
+        content: text,
+        mediaUrl: null,
+        status: "queued",
+        timestamp: new Date().toISOString(),
+      };
+      await whatsappRepository.insertMessage(queuedRecord);
+      await whatsappRepository.enqueueOutbox({
+        accountId,
+        contactId,
+        recipient: jid,
+        messageType: "text",
+        payload: {
+          text,
+          recordId: queuedId,
+          userId,
+          ...(options.idempotencyKey
+            ? { idempotencyKey: options.idempotencyKey }
+            : {}),
+        },
+        status: "pending",
+        attempts: 0,
+        nextRetryAt: new Date().toISOString(),
+      });
+      if (options.idempotencyKey) {
+        this.idempotencyMap.set(
+          `${accountId}:${options.idempotencyKey}`,
+          queuedRecord,
+        );
+      }
+      this.emit("whatsapp:message:updated", {
+        accountId,
+        userId,
+        message: queuedRecord,
+      });
+      return queuedRecord;
+    }
+
     const recordId = randomUUID();
     const record: WhatsAppMessageRecord = {
       id: recordId,
@@ -561,6 +647,13 @@ export class WhatsAppManager extends EventEmitter {
         status: "sent",
       };
 
+      if (options.idempotencyKey) {
+        this.idempotencyMap.set(
+          `${accountId}:${options.idempotencyKey}`,
+          message,
+        );
+      }
+
       const chat = await whatsappRepository.touchChat(accountId, jid, {
         lastMessageId: message.messageId,
         lastMessageAt: message.timestamp,
@@ -588,18 +681,102 @@ export class WhatsAppManager extends EventEmitter {
     }
   }
 
+  async flushOutbox(accountId: string, userId: string): Promise<number> {
+    const runtime = this.runtimes.get(accountId);
+    if (!runtime?.socket || runtime.account.status !== "CONNECTED") {
+      return 0;
+    }
+    const pending = await whatsappRepository.listPendingOutbox(accountId);
+    let sentCount = 0;
+    for (const item of pending) {
+      await whatsappRepository.updateOutbox(accountId, item.id, {
+        status: "processing",
+      });
+      try {
+        const text = String(item.payload.text ?? "");
+        const recordId = String(item.payload.recordId ?? "");
+        const sent = await runtime.socket.sendMessage(item.recipient, { text });
+        const providerId =
+          typeof sent?.key?.id === "string" && sent.key.id
+            ? sent.key.id
+            : `outbox:${item.id}`;
+        await whatsappRepository.updateOutbox(accountId, item.id, {
+          status: "sent",
+        });
+        if (recordId) {
+          const updated = await whatsappRepository.updateMessage(
+            accountId,
+            recordId,
+            { messageId: providerId, status: "sent" },
+          );
+          if (updated) {
+            this.emit("whatsapp:message:sent", {
+              accountId,
+              userId,
+              message: updated,
+            });
+          }
+        }
+        sentCount += 1;
+      } catch {
+        const attempts = item.attempts + 1;
+        const failedPermanently = attempts >= 5;
+        const backoffMs = Math.min(30_000, 1000 * 2 ** attempts);
+        await whatsappRepository.updateOutbox(accountId, item.id, {
+          status: failedPermanently ? "failed" : "pending",
+          attempts,
+          nextRetryAt: failedPermanently
+            ? null
+            : new Date(Date.now() + backoffMs).toISOString(),
+        });
+      }
+    }
+    return sentCount;
+  }
+
+  async markChatRead(
+    accountId: string,
+    userId: string,
+    remoteJid: string,
+  ): Promise<WhatsAppChatRecord | null> {
+    const account = await this.getAccountForUser(accountId, userId);
+    if (!account) return null;
+    const chat = await whatsappRepository.touchChat(accountId, remoteJid, {
+      resetUnread: true,
+    });
+    this.emit("whatsapp:chat:updated", { accountId, userId, chat });
+    return chat;
+  }
+
+  async getAccountDetails(accountId: string, userId: string) {
+    const account = await this.getAccountForUser(accountId, userId);
+    if (!account) return null;
+    const [stats, recentEvents] = await Promise.all([
+      whatsappRepository.getAccountStats(accountId),
+      whatsappRepository.listEvents(accountId, 15),
+    ]);
+    return {
+      account,
+      stats,
+      recentEvents,
+      health: this.getHealth(),
+    };
+  }
+
   async listMessages(
     accountId: string,
     userId: string,
+    options?: MessageListOptions,
   ): Promise<WhatsAppMessageRecord[]> {
-    return whatsappRepository.listMessages(accountId, userId);
+    return whatsappRepository.listMessages(accountId, userId, options);
   }
 
   async listChats(
     accountId: string,
     userId: string,
+    options?: ChatListOptions,
   ): Promise<WhatsAppChatRecord[]> {
-    return whatsappRepository.listChats(accountId, userId);
+    return whatsappRepository.listChats(accountId, userId, options);
   }
 
   async shutdown(): Promise<void> {
@@ -678,6 +855,14 @@ export class WhatsAppManager extends EventEmitter {
         qr: null,
         expiresAt: null,
       });
+      await whatsappRepository.recordEvent(
+        runtime.account.id,
+        "connection.open",
+        { phoneNumber: phone || null },
+      );
+      void this.flushOutbox(runtime.account.id, runtime.account.userId).catch(
+        () => undefined,
+      );
       return;
     }
 

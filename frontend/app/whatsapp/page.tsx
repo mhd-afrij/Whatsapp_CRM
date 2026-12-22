@@ -40,6 +40,20 @@ interface WhatsAppMessage extends RealtimeMessage {
 
 type WhatsAppChat = RealtimeChat;
 
+interface AccountDetails {
+  stats: {
+    totalMessages: number;
+    inboundCount: number;
+    outboundCount: number;
+    activeChats: number;
+  };
+  recentEvents: Array<{
+    id: string;
+    eventType: string;
+    createdAt: string;
+  }>;
+}
+
 type AccountAction = "connect" | "disconnect" | "reconnect" | "unlink";
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -102,6 +116,8 @@ export default function WhatsAppAccountsPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [details, setDetails] = useState<AccountDetails | null>(null);
 
   const selectedIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -142,16 +158,20 @@ export default function WhatsAppAccountsPage() {
 
   const loadConversation = useCallback(async (accountId: string) => {
     try {
-      const [messageResponse, chatResponse] = await Promise.all([
+      const [messageResponse, chatResponse, detailsResponse] = await Promise.all([
         apiRequest<{ data: WhatsAppMessage[] }>(
           `/api/whatsapp/accounts/${accountId}/messages`,
         ),
         apiRequest<{ data: WhatsAppChat[] }>(
           `/api/whatsapp/accounts/${accountId}/chats`,
         ),
+        apiRequest<{ data: AccountDetails }>(
+          `/api/whatsapp/accounts/${accountId}/details`,
+        ).catch(() => ({ data: null })),
       ]);
       setMessages(messageResponse.data ?? []);
       setChats(chatResponse.data ?? []);
+      setDetails(detailsResponse.data);
     } catch {
       // Keep the last known data; the polling fallback retries.
     }
@@ -290,6 +310,7 @@ export default function WhatsAppAccountsPage() {
       );
       setNewName("");
       setSelectedId(response.data.id);
+      setToast(`Created account "${response.data.name}".`);
       await loadAccounts();
     } catch (err) {
       setError(errorMessage(err, "Failed to create account"));
@@ -317,6 +338,7 @@ export default function WhatsAppAccountsPage() {
         method: "POST",
       });
       await loadAccounts();
+      setToast(`Action "${action}" completed.`);
       if (action === "unlink" || action === "disconnect") {
         setQrCode(null);
         setQrExpiresAt(null);
@@ -372,7 +394,27 @@ export default function WhatsAppAccountsPage() {
     }
   };
 
+  const handleRefreshQr = async (accountId: string) => {
+    setError(null);
+    setBusyId(accountId);
+    try {
+      const res = await apiRequest<{
+        data: { qr: string | null; expiresAt: string | null } | null;
+      }>(`/api/whatsapp/accounts/${accountId}/qr/refresh`, { method: "POST" });
+      setQrCode(res.data?.qr ?? null);
+      setQrExpiresAt(res.data?.expiresAt ?? null);
+      setToast("Requested fresh QR code.");
+      await loadAccounts();
+    } catch (err) {
+      setError(errorMessage(err, "Failed to refresh QR code"));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const selected = accounts.find((account) => account.id === selectedId) ?? null;
+  const connectedCount = accounts.filter((a) => a.status === "CONNECTED").length;
+  const disconnectedCount = accounts.length - connectedCount;
   const visibleMessages = activeChat
     ? messages.filter((message) => message.remoteJid === activeChat)
     : messages;
@@ -419,6 +461,43 @@ export default function WhatsAppAccountsPage() {
             </>
           )}
         </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="bg-[#111923]/90 border border-white/[0.08] rounded-xl p-4">
+            <p className="text-[11px] uppercase tracking-wide text-[#8996A8]">Total Accounts</p>
+            <p className="text-[22px] font-bold text-[#F1F5F9] mt-1">{accounts.length}</p>
+          </div>
+          <div className="bg-[#111923]/90 border border-white/[0.08] rounded-xl p-4">
+            <p className="text-[11px] uppercase tracking-wide text-[#8996A8]">Connected</p>
+            <p className="text-[22px] font-bold text-[#00D6A0] mt-1">{connectedCount}</p>
+          </div>
+          <div className="bg-[#111923]/90 border border-white/[0.08] rounded-xl p-4">
+            <p className="text-[11px] uppercase tracking-wide text-[#8996A8]">Disconnected</p>
+            <p className="text-[22px] font-bold text-[#F59E0B] mt-1">{disconnectedCount}</p>
+          </div>
+          <div className="bg-[#111923]/90 border border-white/[0.08] rounded-xl p-4">
+            <p className="text-[11px] uppercase tracking-wide text-[#8996A8]">
+              Active Chats / Msgs
+            </p>
+            <p className="text-[22px] font-bold text-[#F1F5F9] mt-1">
+              {details?.stats.activeChats ?? chats.length} /{" "}
+              {details?.stats.totalMessages ?? messages.length}
+            </p>
+          </div>
+        </div>
+
+        {toast && (
+          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[13px] flex items-center justify-between gap-3">
+            <span>{toast}</span>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="text-[12px] underline cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {error && (
           <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-[13px] flex items-center justify-between gap-3">
@@ -621,13 +700,27 @@ export default function WhatsAppAccountsPage() {
                         <QrCode className="w-4 h-4 text-[#00D6A0]" />
                         QR Pairing
                       </div>
-                      {qrSecondsLeft !== null && !qrExpired && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-[#8996A8]">
-                          <Clock className="w-3 h-3" /> expires in{" "}
-                          {qrSecondsLeft}s
-                        </span>
-                      )}
+                      <div className="flex items-center gap-2">
+                        {qrSecondsLeft !== null && !qrExpired && (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-[#8996A8]">
+                            <Clock className="w-3 h-3" /> expires in{" "}
+                            {qrSecondsLeft}s
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleRefreshQr(selected.id)}
+                          disabled={busyId === selected.id}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] text-[#F1F5F9] text-[11px] font-medium hover:bg-white/[0.1] cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          Refresh QR
+                        </button>
+                      </div>
                     </div>
+                    <p className="text-[12px] text-[#8996A8]">
+                      Open WhatsApp on your phone → Settings → Linked Devices → Link a Device, then scan below.
+                    </p>
                     {qrDataUrl && !qrExpired ? (
                       <div className="flex flex-col items-center gap-2 p-4 bg-white rounded-xl w-fit">
                         <img
@@ -659,6 +752,32 @@ export default function WhatsAppAccountsPage() {
                     )}
                   </div>
                 )}
+
+                <div className="bg-[#0B111A] border border-white/[0.08] rounded-xl p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[13px] font-semibold text-[#F1F5F9]">
+                      Account Details & Recent Events
+                    </span>
+                    <span className="text-[11px] text-[#8996A8]">
+                      Inbound: {details?.stats.inboundCount ?? 0} · Outbound:{" "}
+                      {details?.stats.outboundCount ?? 0}
+                    </span>
+                  </div>
+                  <div className="text-[12px] text-[#8996A8] space-y-1">
+                    <p>
+                      Last connected:{" "}
+                      {selected.lastConnectedAt
+                        ? new Date(selected.lastConnectedAt).toLocaleString()
+                        : "Never"}
+                    </p>
+                    {details?.recentEvents.slice(0, 4).map((ev) => (
+                      <div key={ev.id} className="flex justify-between text-[11px]">
+                        <span className="text-[#F1F5F9]">{ev.eventType}</span>
+                        <span>{formatTime(ev.createdAt)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div className="md:col-span-1 space-y-2">
