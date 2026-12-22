@@ -1401,11 +1401,17 @@ export default function InboxPage() {
         ) : (
           <div className="space-y-1.5">
             {activeTasks.map((task) => {
+              const parsedDue = task.dueDate ? Date.parse(task.dueDate) : NaN;
               const overdue =
                 nowMs > 0 &&
                 task.status !== "Completed" &&
-                task.dueDate &&
-                new Date(task.dueDate).getTime() < nowMs;
+                !Number.isNaN(parsedDue) &&
+                parsedDue < nowMs;
+              const dueLabel = !task.dueDate
+                ? "No due date"
+                : Number.isNaN(parsedDue)
+                  ? task.dueDate
+                  : `${overdue ? "Overdue · " : "Due "}${new Date(parsedDue).toLocaleDateString()}`;
               return (
                 <button
                   key={task.id}
@@ -1429,11 +1435,7 @@ export default function InboxPage() {
                       overdue ? "text-[#FF8A8F]" : "text-[#93A1B0]"
                     }`}
                   >
-                    {task.status === "Completed"
-                      ? "Completed"
-                      : task.dueDate
-                        ? `${overdue ? "Overdue · " : "Due "}${new Date(task.dueDate).toLocaleDateString()}`
-                        : "No due date"}
+                    {task.status === "Completed" ? "Completed" : dueLabel}
                   </p>
                 </button>
               );

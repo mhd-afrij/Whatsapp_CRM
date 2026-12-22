@@ -276,12 +276,13 @@ export function AppShell({
       {/* Main Content Wrapper */}
       <div
         className={cn(
-          "flex-1 flex flex-col min-h-dvh min-w-0 transition-all duration-200",
+          "flex-1 flex flex-col min-w-0 transition-all duration-200",
+          fullBleed ? "h-dvh overflow-hidden" : "min-h-dvh",
           collapsed ? "lg:ms-16" : "lg:ms-64",
         )}
       >
         {/* TopAppBar */}
-        <header className="sticky top-0 z-30 flex justify-between items-center px-4 sm:px-6 h-16 w-full backdrop-blur-xl bg-[#070B14]/75 border-b border-white/[0.06] gap-3">
+        <header className="sticky top-0 z-30 shrink-0 flex justify-between items-center px-4 sm:px-6 h-16 w-full backdrop-blur-xl bg-[#070B14]/75 border-b border-white/[0.06] gap-3">
           <div className="flex items-center space-x-3 flex-1 min-w-0 max-w-md">
             <button
               type="button"
@@ -367,7 +368,7 @@ export function AppShell({
         {/* Main Workspace Canvas */}
         <main
           className={cn(
-            "flex-1 bg-background",
+            "flex-1 min-h-0 bg-background",
             fullBleed ? "flex overflow-hidden" : "p-6 overflow-y-auto",
           )}
         >
