@@ -1,11 +1,12 @@
-import { randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 
 import { crmRepository } from "../../db/crm.repository";
 import { apiRateLimiter } from "../../middleware/rate-limit";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
 import { mediaService } from "../media/media.service";
+import { DEFAULT_ORGANIZATION_ID } from "../settings/settings.service";
 import { whatsappManager } from "./whatsapp.manager";
+import { whatsappMediaService } from "./whatsapp-media.service";
 import { whatsappRepository } from "./whatsapp.repository";
 
 export const whatsappMultiRouter = Router();
@@ -659,7 +660,8 @@ whatsappMultiRouter.post(
   "/media",
   requirePermission("media.upload"),
   async (request: Request, response: Response) => {
-    const { accountId, fileName, mimeType, size } = request.body || {};
+    const { accountId, chatId, fileName, mimeType, size, contentBase64 } =
+      request.body || {};
     const userId = getUserId(request);
     if (typeof accountId !== "string" || !accountId.trim()) {
       response
@@ -672,26 +674,20 @@ whatsappMultiRouter.post(
       notFound(response);
       return;
     }
-    const check = await mediaService.validateUpload(
-      String(fileName ?? "upload.bin"),
-      String(mimeType ?? "application/octet-stream"),
-      Number(size ?? 0),
-    );
-    if (!check.ok) {
-      response.status(400).json({
-        error: check.reason ?? "Invalid media upload",
-        code: "invalid_media",
-      });
-      return;
-    }
-    const record = await whatsappRepository.saveMediaRecord({
+
+    const buffer =
+      typeof contentBase64 === "string" && contentBase64.length > 0
+        ? Buffer.from(contentBase64, "base64")
+        : undefined;
+
+    const record = await whatsappMediaService.uploadMedia({
+      organizationId: DEFAULT_ORGANIZATION_ID,
       accountId,
+      chatId: typeof chatId === "string" && chatId.trim() ? chatId.trim() : "general",
       userId,
       fileName: String(fileName ?? "upload.bin"),
-      mimeType: String(mimeType),
-      size: Number(size),
-      storagePath: `private/${accountId}/${randomUUID()}`,
-      status: "ready",
+      mimeType: String(mimeType ?? "application/octet-stream"),
+      ...(buffer ? { buffer } : { size: Number(size ?? 0) }),
     });
     response.status(201).json({ data: record });
   },
@@ -701,15 +697,12 @@ whatsappMultiRouter.get(
   "/media/:mediaId",
   requirePermission("media.view"),
   async (request: Request, response: Response) => {
-    const record = await whatsappRepository.getMediaRecord(
-      String(request.params.mediaId),
-    );
-    if (!record) {
-      response.status(404).json({ error: "Media not found", code: "not_found" });
-      return;
-    }
+    const access = await whatsappMediaService.getSignedAccess({
+      mediaId: String(request.params.mediaId),
+      organizationId: DEFAULT_ORGANIZATION_ID,
+    });
     const account = await whatsappManager.getAccountForUser(
-      record.accountId,
+      access.record.accountId,
       getUserId(request),
     );
     if (!account) {
@@ -718,9 +711,9 @@ whatsappMultiRouter.get(
     }
     response.json({
       data: {
-        ...record,
-        signedUrl: `/api/whatsapp/media/${record.id}/stream`,
-        expiresIn: 300,
+        ...access.record,
+        signedUrl: access.signedUrl,
+        expiresIn: access.expiresIn,
       },
     });
   },

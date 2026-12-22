@@ -65,7 +65,10 @@ export interface WhatsAppSavedReplyRecord {
 
 export interface WhatsAppMediaRecord {
   id: string;
+  organizationId?: string;
   accountId: string;
+  chatId?: string;
+  messageId?: string;
   userId: string;
   fileName: string;
   mimeType: string;

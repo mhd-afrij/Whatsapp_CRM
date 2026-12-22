@@ -540,11 +540,11 @@ export class WhatsAppRepository {
   }
 
   async saveMediaRecord(
-    input: Omit<WhatsAppMediaRecord, "id" | "createdAt">,
+    input: Omit<WhatsAppMediaRecord, "id" | "createdAt"> & { id?: string },
   ): Promise<WhatsAppMediaRecord> {
     const record: WhatsAppMediaRecord = {
       ...input,
-      id: randomUUID(),
+      id: input.id ?? randomUUID(),
       createdAt: new Date().toISOString(),
     };
     this.memMedia.set(record.id, record);

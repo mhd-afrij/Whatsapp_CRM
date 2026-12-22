@@ -108,6 +108,18 @@ describe("Supabase multi-tenant migrations", () => {
     expect(migration005).toMatch(/alter table public\.whatsapp_saved_replies enable row level security/i);
     expect(migration005).toMatch(/to service_role;/i);
   });
+
+  it("defines additive 006_whatsapp_media_bucket migration for private whatsapp-media storage", () => {
+    const migration006 = readFileSync(
+      join(MIGRATIONS_DIR, "006_whatsapp_media_bucket.sql"),
+      "utf8",
+    );
+    expect(migration006).not.toMatch(/\bdrop\s+table\b/i);
+    expect(migration006).toMatch(/'whatsapp-media'/);
+    expect(migration006).toMatch(/\bfalse\b/);
+    expect(migration006).toMatch(/whatsapp_media_no_public_access/i);
+    expect(migration006).toMatch(/to service_role/i);
+  });
 });
 
 describe("RBAC centralized permission matrix", () => {

@@ -9,6 +9,10 @@ import {
   type AuthStatePersistence,
 } from "./whatsapp.auth-store";
 import {
+  InMemoryAccountLockProvider,
+  type AccountLockProvider,
+} from "./whatsapp.lock";
+import {
   whatsappRepository,
   type ChatListOptions,
   type MessageListOptions,
@@ -131,8 +135,14 @@ export class WhatsAppManager extends EventEmitter {
   private readonly runtimes = new Map<string, AccountRuntime>();
   private readonly locks = new Map<string, Promise<unknown>>();
   private readonly idempotencyMap = new Map<string, WhatsAppMessageRecord>();
+  private readonly accountLockProvider: AccountLockProvider =
+    new InMemoryAccountLockProvider();
   private initialized = false;
   private shuttingDown = false;
+
+  getAccountLockProvider(): AccountLockProvider {
+    return this.accountLockProvider;
+  }
 
   private runExclusive<T>(
     accountId: string,
@@ -432,6 +442,11 @@ export class WhatsAppManager extends EventEmitter {
       return runtime.account;
     }
 
+    const lock = await this.accountLockProvider.acquire(runtime.account.id);
+    if (!lock) {
+      return runtime.account;
+    }
+
     runtime.stopping = false;
     if (runtime.reconnectTimer) {
       clearTimeout(runtime.reconnectTimer);
@@ -490,6 +505,8 @@ export class WhatsAppManager extends EventEmitter {
     } catch (error) {
       await this.failRuntime(runtime, error);
       return runtime.account;
+    } finally {
+      await lock.release();
     }
   }
 
