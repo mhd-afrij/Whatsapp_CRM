@@ -593,6 +593,7 @@ export default function InboxPage() {
   const selectConversation = (conv: InboxConversation) => {
     setSelectedId(conv.id);
     setMobileShowChat(true);
+    setShowNewMessagesBtn(false);
     setContactForm({
       name: conv.name,
       email: conv.email,
@@ -608,6 +609,7 @@ export default function InboxPage() {
         method: "PATCH",
       }).catch(() => undefined);
     }
+    setTimeout(scrollToBottom, 50);
   };
 
   const filteredConversations = useMemo(() => {
@@ -1459,8 +1461,8 @@ export default function InboxPage() {
   ) : null;
 
   return (
-    <AppShell>
-      <div className="flex flex-1 w-full h-[calc(100vh-4rem)] overflow-hidden bg-[#0A0F14] text-[#EAF0F6]">
+    <AppShell fullBleed>
+      <div className="flex flex-1 w-full h-full min-h-0 overflow-hidden bg-[#0A0F14] text-[#EAF0F6]">
         {/* Column 1: Conversation List (310px) */}
         <aside
           className={`${
