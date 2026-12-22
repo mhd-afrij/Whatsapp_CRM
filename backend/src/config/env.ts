@@ -1,13 +1,22 @@
+import fs from "node:fs";
 import path from "node:path";
 
 import { config as loadEnv } from "dotenv";
 import { z } from "zod";
 
 // Local development uses the repository-level .env. Hosts inject env vars directly.
-loadEnv({
-  path: path.resolve(process.cwd(), "../../.env"),
-  quiet: true,
-});
+// Skip loading .env in test mode so Jest stays isolated from live credentials.
+if (process.env.NODE_ENV !== "test") {
+  const envCandidates = [
+    path.resolve(process.cwd(), ".env"),
+    path.resolve(process.cwd(), "../.env"),
+    path.resolve(process.cwd(), "../../.env"),
+  ];
+  const envPath = envCandidates.find((candidate) => fs.existsSync(candidate));
+  if (envPath) {
+    loadEnv({ path: envPath, quiet: true });
+  }
+}
 
 const emptyToUndefined = (value: unknown) =>
   typeof value === "string" && value.trim() === "" ? undefined : value;
