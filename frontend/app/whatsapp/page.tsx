@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import QRCode from "qrcode";
-import { Loader2, Plus, RefreshCw, X } from "lucide-react";
+import { Check, Copy, Loader2, Plus, RefreshCw, X } from "lucide-react";
 import { AppShell } from "@/components/crm/AppShell";
 import { apiRequest } from "@/lib/api";
 import {
@@ -42,6 +42,30 @@ interface AccountDetails {
 
 type AccountAction = "connect" | "disconnect" | "reconnect" | "unlink";
 type LinkMethod = "qr" | "phone";
+
+function formatAccountStatus(
+  status: string,
+  hasLiveQr: boolean,
+  hasLivePairing: boolean,
+): string {
+  if (hasLivePairing && status !== "CONNECTED") return "waiting for pairing code";
+  switch (status) {
+    case "CONNECTED":
+      return "connected";
+    case "CONNECTING":
+      return "connecting";
+    case "QR_REQUIRED":
+      return hasLiveQr ? "waiting for QR scan" : "connecting";
+    case "RECONNECTING":
+      return "reconnecting";
+    case "LOGGED_OUT":
+      return "logged out";
+    case "ERROR":
+      return "error";
+    default:
+      return "disconnected";
+  }
+}
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
@@ -99,7 +123,13 @@ export default function WhatsAppAccountsPage() {
   const [qrExpiresAt, setQrExpiresAt] = useState<string | null>(null);
   const [pairingPhone, setPairingPhone] = useState("");
   const [pairingCode, setPairingCode] = useState<string | null>(null);
+  const [pairingExpiresAt, setPairingExpiresAt] = useState<number | null>(null);
+  const [pairingCopied, setPairingCopied] = useState(false);
   const [pairingLoading, setPairingLoading] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<{
+    type: "unlink" | "delete";
+    account: WhatsAppAccount;
+  } | null>(null);
   const [now, setNow] = useState(0);
 
   useEffect(() => {
@@ -275,10 +305,15 @@ export default function WhatsAppAccountsPage() {
   }, [realtimeConnected, loadAccounts, loadConversation, loadQrState]);
 
   useEffect(() => {
-    if (!qrExpiresAt) return;
+    if (!qrExpiresAt && !pairingExpiresAt) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [qrExpiresAt]);
+  }, [qrExpiresAt, pairingExpiresAt]);
+
+  const pairingSecondsLeft = pairingExpiresAt
+    ? Math.max(0, Math.ceil((pairingExpiresAt - now) / 1000))
+    : null;
+  const pairingExpired = pairingExpiresAt !== null && pairingSecondsLeft === 0;
 
   useEffect(() => {
     if (!qrCode) {
@@ -297,7 +332,19 @@ export default function WhatsAppAccountsPage() {
 
   const handleAddAccount = async (event: FormEvent) => {
     event.preventDefault();
-    if (!newName.trim()) return;
+    const trimmed = newName.trim();
+    if (!trimmed) {
+      setError("Account name is required.");
+      return;
+    }
+    if (
+      accounts.some(
+        (acc) => acc.name.trim().toLowerCase() === trimmed.toLowerCase(),
+      )
+    ) {
+      setError(`An account named "${trimmed}" already exists.`);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -306,7 +353,7 @@ export default function WhatsAppAccountsPage() {
         {
           method: "POST",
           body: JSON.stringify({
-            name: newName.trim(),
+            name: trimmed,
             isDefault: accounts.length === 0,
           }),
         },
@@ -323,18 +370,10 @@ export default function WhatsAppAccountsPage() {
     }
   };
 
-  const handleAction = async (
+  const executeAction = async (
     accountId: string,
     action: AccountAction,
   ) => {
-    if (
-      action === "unlink" &&
-      !window.confirm(
-        "Unlink this device? You will need to scan a new QR code or enter a pairing code.",
-      )
-    ) {
-      return;
-    }
     setError(null);
     setBusyId(accountId);
     try {
@@ -346,6 +385,7 @@ export default function WhatsAppAccountsPage() {
         setQrCode(null);
         setQrExpiresAt(null);
         setPairingCode(null);
+        setPairingExpiresAt(null);
       }
       setToast(`Account ${action} requested.`);
     } catch (err) {
@@ -355,10 +395,18 @@ export default function WhatsAppAccountsPage() {
     }
   };
 
-  const handleDelete = async (accountId: string) => {
-    if (!window.confirm("Delete this WhatsApp account and its saved session?")) {
-      return;
+  const handleAction = async (accountId: string, action: AccountAction) => {
+    if (action === "unlink") {
+      const target = accounts.find((a) => a.id === accountId);
+      if (target) {
+        setConfirmAction({ type: "unlink", account: target });
+        return;
+      }
     }
+    await executeAction(accountId, action);
+  };
+
+  const executeDelete = async (accountId: string) => {
     setError(null);
     setBusyId(accountId);
     try {
@@ -375,8 +423,19 @@ export default function WhatsAppAccountsPage() {
     }
   };
 
+  const handleDelete = (accountId: string) => {
+    const target = accounts.find((a) => a.id === accountId);
+    if (target) {
+      setConfirmAction({ type: "delete", account: target });
+    }
+  };
+
   const handleGetPairingCode = async (accountId: string) => {
-    if (!pairingPhone.trim()) return;
+    const digits = pairingPhone.replace(/\D/g, "");
+    if (digits.length < 7 || digits.length > 15) {
+      setError("Enter a valid phone number with country code (7–15 digits, no + or spaces).");
+      return;
+    }
     setPairingLoading(true);
     setError(null);
     try {
@@ -384,15 +443,28 @@ export default function WhatsAppAccountsPage() {
         `/api/whatsapp/accounts/${accountId}/pairing-code`,
         {
           method: "POST",
-          body: JSON.stringify({ phoneNumber: pairingPhone.trim() }),
+          body: JSON.stringify({ phoneNumber: digits }),
         },
       );
       setPairingCode(res.data.pairingCode);
+      setPairingExpiresAt(Date.now() + 60_000);
+      setPairingCopied(false);
       setToast("Pairing code generated.");
     } catch (err) {
       setError(errorMessage(err, "Failed to get pairing code"));
     } finally {
       setPairingLoading(false);
+    }
+  };
+
+  const handleCopyPairingCode = async () => {
+    if (!pairingCode) return;
+    try {
+      await navigator.clipboard.writeText(pairingCode);
+      setPairingCopied(true);
+      setTimeout(() => setPairingCopied(false), 2000);
+    } catch {
+      setError("Could not copy pairing code.");
     }
   };
 
@@ -624,9 +696,17 @@ export default function WhatsAppAccountsPage() {
                   type="button"
                   disabled={busyId === selected.id}
                   onClick={() => void handleAction(selected.id, "unlink")}
-                  className="px-3.5 py-1.5 rounded-lg border border-red-500/35 bg-red-500/[0.04] hover:bg-red-500/10 text-[12px] font-medium text-red-400 cursor-pointer disabled:opacity-50"
+                  className="min-h-[44px] sm:min-h-0 px-3.5 py-1.5 rounded-lg border border-[#FF8A8F]/35 bg-[#FF8A8F]/[0.04] hover:bg-[#FF8A8F]/10 text-[12px] font-medium text-[#FF8A8F] cursor-pointer disabled:opacity-50"
                 >
                   Unlink device
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === selected.id}
+                  onClick={() => handleDelete(selected.id)}
+                  className="min-h-[44px] sm:min-h-0 px-3.5 py-1.5 rounded-lg border border-[#FF8A8F]/35 bg-[#FF8A8F]/[0.04] hover:bg-[#FF8A8F]/10 text-[12px] font-medium text-[#FF8A8F] cursor-pointer disabled:opacity-50"
+                >
+                  Delete account
                 </button>
               </div>
             </div>
@@ -818,19 +898,21 @@ export default function WhatsAppAccountsPage() {
             </div>
 
             {/* Right Panel: Selected Account + Link this device */}
-            <div className="lg:col-span-9 bg-[#0E141F] border border-white/[0.08] rounded-xl overflow-hidden">
+            <div className="lg:col-span-9 bg-[#111820] border border-[#222D38] rounded-xl overflow-hidden">
               {/* Account Header */}
-              <div className="px-6 py-5 border-b border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="px-6 py-5 border-b border-[#222D38] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-[16px] font-bold text-[#F1F5F9]">
+                  <h2 className="text-[16px] font-bold text-[#EAF0F6]">
                     {selected.name}
                   </h2>
-                  <p className="text-[12px] text-[#F59E0B] mt-1 flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
+                  <p className="text-[12px] text-[#F5A524] mt-1 flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#F5A524]" />
                     <span>
-                      {selected.status === "DISCONNECTED"
-                        ? "Disconnected"
-                        : selected.status}{" "}
+                      {formatAccountStatus(
+                        selected.status,
+                        Boolean(qrCode && !qrExpired),
+                        Boolean(pairingCode && !pairingExpired),
+                      )}{" "}
                       · {formatLastConnected(selected.lastConnectedAt)}
                     </span>
                   </p>
@@ -838,11 +920,31 @@ export default function WhatsAppAccountsPage() {
                 <button
                   type="button"
                   disabled={busyId === selected.id}
-                  onClick={() => void handleDelete(selected.id)}
-                  className="px-3.5 py-1.5 rounded-lg border border-red-500/35 bg-red-500/[0.03] hover:bg-red-500/10 text-[12px] font-medium text-red-400 cursor-pointer disabled:opacity-50 self-start sm:self-auto"
+                  onClick={() => handleDelete(selected.id)}
+                  className="min-h-[44px] sm:min-h-0 px-3.5 py-1.5 rounded-lg border border-[#FF8A8F]/35 bg-[#FF8A8F]/[0.03] hover:bg-[#FF8A8F]/10 text-[12px] font-medium text-[#FF8A8F] cursor-pointer disabled:opacity-50 self-start sm:self-auto"
                 >
                   Delete account
                 </button>
+              </div>
+              <div className="px-6 py-3 border-b border-[#222D38] bg-[#0E151C] grid grid-cols-3 gap-4 text-[12px]">
+                <div>
+                  <span className="text-[#93A1B0]">Last connected</span>
+                  <p className="text-[#EAF0F6] font-medium mt-0.5">
+                    {formatLastConnected(selected.lastConnectedAt)}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-[#93A1B0]">Inbound</span>
+                  <p className="text-[#EAF0F6] font-medium mt-0.5">
+                    {details?.stats.inboundCount ?? 0}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-[#93A1B0]">Outbound</span>
+                  <p className="text-[#EAF0F6] font-medium mt-0.5">
+                    {details?.stats.outboundCount ?? 0}
+                  </p>
+                </div>
               </div>
 
               {/* Link this device */}
@@ -989,21 +1091,24 @@ export default function WhatsAppAccountsPage() {
                           <input
                             id="pairing-phone"
                             type="text"
+                            inputMode="numeric"
                             value={pairingPhone}
-                            onChange={(e) => setPairingPhone(e.target.value)}
+                            onChange={(e) =>
+                              setPairingPhone(e.target.value.replace(/\D/g, ""))
+                            }
                             placeholder="94771234567"
-                            className="w-full px-3.5 py-2.5 rounded-lg bg-[#0E141F] border border-white/[0.1] text-[13px] text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
+                            className="w-full min-h-[44px] sm:min-h-0 px-3.5 py-2.5 rounded-lg bg-[#0A0F14] border border-[#344453] text-[13px] text-[#EAF0F6] placeholder:text-[#93A1B0] focus:outline-none focus:border-[#1FD19A]"
                           />
-                          <p className="text-[11px] text-[#8996A8]">
-                            Include country code, without + or spaces.
+                          <p className="text-[11px] text-[#93A1B0]">
+                            Include country code, digits only (no + or spaces).
                           </p>
                         </div>
 
                         <button
                           type="button"
-                          disabled={pairingLoading || !pairingPhone.trim()}
+                          disabled={pairingLoading || pairingPhone.replace(/\D/g, "").length < 7}
                           onClick={() => void handleGetPairingCode(selected.id)}
-                          className="w-full py-2.5 rounded-lg bg-[#10B981] hover:bg-[#0ea572] text-[#052E22] text-[13px] font-semibold cursor-pointer disabled:opacity-50"
+                          className="w-full min-h-[44px] sm:min-h-0 py-2.5 rounded-lg bg-[#1FD19A] hover:bg-[#19b887] text-[#04241A] text-[13px] font-semibold cursor-pointer disabled:opacity-50"
                         >
                           {pairingLoading
                             ? "Generating..."
@@ -1011,19 +1116,90 @@ export default function WhatsAppAccountsPage() {
                         </button>
 
                         {pairingCode && (
-                          <div className="p-3 rounded-lg bg-[#0E141F] border border-[#10B981]/40 text-center">
-                            <p className="text-[11px] text-[#8996A8]">
-                              Enter this code on your phone
+                          <div className="p-3 rounded-lg bg-[#0A0F14] border border-[#1FD19A]/40 text-center space-y-2">
+                            <p className="text-[11px] text-[#93A1B0]">
+                              {pairingExpired
+                                ? "Pairing code expired — request a new code."
+                                : `Enter this pairing code on your phone (${pairingSecondsLeft}s)`}
                             </p>
-                            <p className="text-[20px] font-bold tracking-widest text-[#10B981] mt-1">
-                              {pairingCode}
-                            </p>
+                            <div className="flex items-center justify-center gap-2">
+                              <p
+                                className={`text-[20px] font-bold tracking-widest ${
+                                  pairingExpired ? "text-[#93A1B0] line-through" : "text-[#1FD19A]"
+                                }`}
+                              >
+                                {pairingCode}
+                              </p>
+                              <button
+                                type="button"
+                                aria-label="Copy pairing code"
+                                onClick={() => void handleCopyPairingCode()}
+                                className="p-1.5 rounded-md border border-[#344453] text-[#EAF0F6] hover:bg-[#111820] cursor-pointer"
+                              >
+                                {pairingCopied ? (
+                                  <Check className="w-3.5 h-3.5 text-[#1FD19A]" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
                           </div>
                         )}
                       </div>
                     )}
                   </div>
                 </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {confirmAction && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-dialog-title"
+            className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-md rounded-xl bg-[#111820] border border-[#222D38] p-6 space-y-4">
+              <h3
+                id="confirm-dialog-title"
+                className="text-[15px] font-semibold text-[#EAF0F6]"
+              >
+                {confirmAction.type === "delete"
+                  ? `Delete "${confirmAction.account.name}"?`
+                  : `Unlink "${confirmAction.account.name}"?`}
+              </h3>
+              <p className="text-[13px] text-[#93A1B0]">
+                {confirmAction.type === "delete"
+                  ? "This permanently deletes the WhatsApp account, its saved session credentials, and its synced chat history from this workspace."
+                  : "Unlinking logs this device out of WhatsApp and clears its saved session. You will need to scan a new QR code or enter a new pairing code to reconnect."}
+              </p>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmAction(null)}
+                  className="min-h-[44px] sm:min-h-0 px-4 py-2 rounded-lg border border-[#344453] text-[13px] font-medium text-[#EAF0F6] hover:bg-[#16202A] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = confirmAction;
+                    setConfirmAction(null);
+                    if (target.type === "delete") {
+                      void executeDelete(target.account.id);
+                    } else {
+                      void executeAction(target.account.id, "unlink");
+                    }
+                  }}
+                  className="min-h-[44px] sm:min-h-0 px-4 py-2 rounded-lg bg-[#FF8A8F] text-[#04241A] text-[13px] font-semibold hover:opacity-90 cursor-pointer"
+                >
+                  {confirmAction.type === "delete"
+                    ? "Delete account"
+                    : "Unlink device"}
+                </button>
               </div>
             </div>
           </div>
