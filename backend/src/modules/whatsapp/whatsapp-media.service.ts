@@ -14,6 +14,7 @@ export const DEFAULT_SIGNED_URL_TTL_SECONDS = 120;
 
 const MIME_TO_EXT: Record<string, string> = {
   "image/jpeg": "jpg",
+  "image/pjpeg": "jpg",
   "image/png": "png",
   "image/webp": "webp",
   "image/gif": "gif",
@@ -65,6 +66,8 @@ export function buildWhatsAppMediaPath(params: {
 }
 
 export class WhatsAppMediaService {
+  private memBuffers = new Map<string, Buffer>();
+
   validateBinary(mimeType: string, sizeBytes: number): void {
     if (!isAllowedWhatsAppMime(mimeType)) {
       throw new AppError(400, "invalid_media", "Unsupported media MIME type");
@@ -130,6 +133,9 @@ export class WhatsAppMediaService {
         storagePath,
         status: "ready",
       });
+      if (input.buffer) {
+        this.memBuffers.set(saved.id, input.buffer);
+      }
       return saved;
     } catch (error) {
       // Clean up orphaned object if metadata persistence fails
@@ -189,6 +195,33 @@ export class WhatsAppMediaService {
       signedUrl: `/api/whatsapp/media/${record.id}/stream`,
       expiresIn: ttl,
     };
+  }
+
+  async getMediaBuffer(params: {
+    mediaId: string;
+    organizationId: string;
+  }): Promise<{ record: WhatsAppMediaRecord; buffer: Buffer }> {
+    const record = await whatsappRepository.getMediaRecord(params.mediaId);
+    if (
+      !record ||
+      (record.organizationId && record.organizationId !== params.organizationId)
+    ) {
+      throw new AppError(404, "not_found", "Media not found");
+    }
+    const cached = this.memBuffers.get(record.id);
+    if (cached) return { record, buffer: cached };
+    if (isSupabaseAdminConfigured()) {
+      const sb = getSupabaseAdminClient();
+      const { data, error } = await sb.storage
+        .from(WHATSAPP_MEDIA_BUCKET)
+        .download(record.storagePath);
+      if (error || !data) {
+        throw new AppError(500, "download_failed", "Failed to download media");
+      }
+      const buffer = Buffer.from(await data.arrayBuffer());
+      return { record, buffer };
+    }
+    throw new AppError(404, "not_found", "Media binary not available");
   }
 }
 

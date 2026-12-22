@@ -702,6 +702,115 @@ export class WhatsAppManager extends EventEmitter {
     }
   }
 
+  async sendMediaMessage(
+    accountId: string,
+    userId: string,
+    to: string,
+    params: {
+      messageType: "image" | "video" | "audio" | "voice" | "document";
+      buffer: Buffer;
+      mimeType: string;
+      fileName: string;
+      caption?: string | undefined;
+      mediaUrl?: string | null;
+    },
+  ): Promise<WhatsAppMessageRecord> {
+    const runtime = await this.ensureRuntime(accountId, userId);
+    if (!runtime) {
+      throw new AppError(404, "not_found", "Account not found");
+    }
+    if (!runtime.socket || runtime.account.status !== "CONNECTED") {
+      throw new AppError(
+        409,
+        "not_connected",
+        "WhatsApp account is not connected",
+      );
+    }
+
+    let jid = toJid(to);
+    if (jid.endsWith("@lid")) {
+      const resolved = await whatsappRepository.resolveLidPhone(accountId, jid);
+      if (resolved) {
+        jid = `${normalizePhoneDigits(resolved)}@s.whatsapp.net`;
+      }
+    }
+    const contactId =
+      !jid.endsWith("@lid") && !jid.endsWith("@g.us")
+        ? await whatsappRepository.findContactIdByPhone(phoneFromJid(jid))
+        : null;
+
+    const recordId = randomUUID();
+    const record: WhatsAppMessageRecord = {
+      id: recordId,
+      accountId,
+      contactId,
+      remoteJid: jid,
+      messageId: `local:${recordId}`,
+      direction: "outbound",
+      messageType: params.messageType,
+      content: params.caption?.trim() || params.fileName,
+      mediaUrl: params.mediaUrl ?? null,
+      status: "sending",
+      timestamp: new Date().toISOString(),
+    };
+    await whatsappRepository.insertMessage(record);
+
+    const payload =
+      params.messageType === "image"
+        ? { image: params.buffer, caption: params.caption || undefined }
+        : params.messageType === "video"
+          ? { video: params.buffer, caption: params.caption || undefined }
+          : params.messageType === "audio" || params.messageType === "voice"
+            ? {
+                audio: params.buffer,
+                mimetype: params.mimeType,
+                ptt: params.messageType === "voice",
+              }
+            : {
+                document: params.buffer,
+                mimetype: params.mimeType,
+                fileName: params.fileName,
+                caption: params.caption || undefined,
+              };
+
+    try {
+      const sent = await runtime.socket.sendMessage(jid, payload);
+      const providerId =
+        typeof sent?.key?.id === "string" && sent.key.id
+          ? sent.key.id
+          : record.messageId;
+      const updated = await whatsappRepository.updateMessage(
+        accountId,
+        recordId,
+        { messageId: providerId, status: "sent" },
+      );
+      const message = updated ?? {
+        ...record,
+        messageId: providerId,
+        status: "sent",
+      };
+      const chat = await whatsappRepository.touchChat(accountId, jid, {
+        lastMessageId: message.messageId,
+        lastMessageAt: message.timestamp,
+        unreadDelta: 0,
+        contactId,
+      });
+      this.emit("whatsapp:message:sent", { accountId, userId, message });
+      this.emit("whatsapp:chat:updated", { accountId, userId, chat });
+      return message;
+    } catch (error) {
+      const failed = await whatsappRepository
+        .updateMessage(accountId, recordId, { status: "failed" })
+        .catch(() => null);
+      this.emit("whatsapp:message:updated", {
+        accountId,
+        userId,
+        message: failed ?? { ...record, status: "failed" },
+      });
+      throw error;
+    }
+  }
+
   async flushOutbox(accountId: string, userId: string): Promise<number> {
     const runtime = this.runtimes.get(accountId);
     if (!runtime?.socket || runtime.account.status !== "CONNECTED") {

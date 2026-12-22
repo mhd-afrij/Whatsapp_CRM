@@ -83,7 +83,11 @@ async function refreshSession(): Promise<string | null> {
 function buildHeaders(options: RequestInit, tokenOverride?: string | null): Headers {
   const token = tokenOverride !== undefined ? tokenOverride : getStoredToken();
   const headers = new Headers(options.headers);
-  if (!headers.has("Content-Type") && options.body) {
+  if (
+    !headers.has("Content-Type") &&
+    options.body &&
+    !(typeof FormData !== "undefined" && options.body instanceof FormData)
+  ) {
     headers.set("Content-Type", "application/json");
   }
   if (token && !headers.has("Authorization")) {

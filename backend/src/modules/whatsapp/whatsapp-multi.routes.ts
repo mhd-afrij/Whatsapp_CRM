@@ -446,7 +446,43 @@ whatsappMultiRouter.post(
   async (request: Request, response: Response) => {
     const authz = await authorizeChat(request, response);
     if (!authz) return;
-    const { text, idempotencyKey, queueIfOffline } = request.body || {};
+    const { text, mediaId, messageType, mediaUrl, idempotencyKey, queueIfOffline } =
+      request.body || {};
+    if (typeof mediaId === "string" && mediaId.trim()) {
+      const { record, buffer } = await whatsappMediaService.getMediaBuffer({
+        mediaId: mediaId.trim(),
+        organizationId: DEFAULT_ORGANIZATION_ID,
+      });
+      const resolvedType =
+        messageType === "image" ||
+        messageType === "video" ||
+        messageType === "audio" ||
+        messageType === "voice" ||
+        messageType === "document"
+          ? messageType
+          : record.mimeType.startsWith("image/")
+            ? "image"
+            : record.mimeType.startsWith("video/")
+              ? "video"
+              : record.mimeType.startsWith("audio/")
+                ? "audio"
+                : "document";
+      const message = await whatsappManager.sendMediaMessage(
+        authz.chat.accountId,
+        authz.userId,
+        authz.chat.remoteJid,
+        {
+          messageType: resolvedType,
+          buffer,
+          mimeType: record.mimeType,
+          fileName: record.fileName,
+          caption: typeof text === "string" ? text : undefined,
+          mediaUrl: typeof mediaUrl === "string" ? mediaUrl : `/api/whatsapp/media/${record.id}`,
+        },
+      );
+      response.status(201).json({ data: message });
+      return;
+    }
     if (typeof text !== "string" || !text.trim()) {
       response
         .status(400)

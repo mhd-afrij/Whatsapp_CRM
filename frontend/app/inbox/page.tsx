@@ -730,30 +730,52 @@ export default function InboxPage() {
         throw new Error("WhatsApp account is disconnected. Connect it first.");
       }
 
+      let mediaId: string | undefined;
       let mediaUrl: string | undefined;
       let messageType = "text";
 
       if (pendingFile) {
         setPendingFile((p) => (p ? { ...p, progress: 45 } : null));
-        const form = new FormData();
-        form.append("file", pendingFile.file);
-        form.append("accountId", activeConv.accountId);
-        if (activeConv.chatDbId) form.append("chatId", activeConv.chatDbId);
+        const rawMime = pendingFile.file.type.toLowerCase();
+        const fileName = pendingFile.file.name;
+        const mimeType =
+          rawMime === "image/pjpeg" ||
+          ((!rawMime || rawMime === "application/octet-stream") &&
+            /\.(jpe?g|jfif)$/i.test(fileName))
+            ? "image/jpeg"
+            : rawMime || "application/octet-stream";
+
+        const bytes = new Uint8Array(await pendingFile.file.arrayBuffer());
+        let binary = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        }
+        const contentBase64 = btoa(binary);
+
         const uploadRes = await apiRequest<{
           data: { id: string; mimeType: string };
         }>("/api/whatsapp/media", {
           method: "POST",
-          body: form,
+          body: JSON.stringify({
+            accountId: activeConv.accountId,
+            chatId: activeConv.chatDbId || "general",
+            fileName,
+            mimeType,
+            size: pendingFile.file.size,
+            contentBase64,
+          }),
         });
         setPendingFile((p) => (p ? { ...p, progress: 100 } : null));
+        mediaId = uploadRes.data.id;
         mediaUrl = `/api/whatsapp/media/${uploadRes.data.id}`;
-        const mime = pendingFile.file.type;
-        messageType = mime.startsWith("image/")
+        messageType = mimeType.startsWith("image/")
           ? "image"
-          : mime.startsWith("video/")
+          : mimeType.startsWith("video/")
             ? "video"
-            : mime.startsWith("audio/")
-              ? "audio"
+            : mimeType.startsWith("audio/")
+              ? pendingFile.file.name.startsWith("voice-")
+                ? "voice"
+                : "audio"
               : "document";
       }
 
@@ -767,6 +789,7 @@ export default function InboxPage() {
           to: activeConv.remoteJid,
           text: text || pendingFile?.file.name || "",
           messageType,
+          mediaId,
           mediaUrl,
         }),
       });
