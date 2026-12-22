@@ -95,6 +95,19 @@ describe("Supabase multi-tenant migrations", () => {
     expect(migration004).toMatch(/workspace_settings_org_isolation/i);
     expect(migration004).toMatch(/to service_role;/i);
   });
+
+  it("defines additive 005_whatsapp_crm_features migration with notes, saved replies, and RLS", () => {
+    const migration005 = readFileSync(
+      join(MIGRATIONS_DIR, "005_whatsapp_crm_features.sql"),
+      "utf8",
+    );
+    expect(migration005).not.toMatch(/\bdrop\s+table\b/i);
+    expect(migration005).toMatch(/create table if not exists public\.whatsapp_chat_notes/i);
+    expect(migration005).toMatch(/create table if not exists public\.whatsapp_saved_replies/i);
+    expect(migration005).toMatch(/alter table public\.whatsapp_chat_notes enable row level security/i);
+    expect(migration005).toMatch(/alter table public\.whatsapp_saved_replies enable row level security/i);
+    expect(migration005).toMatch(/to service_role;/i);
+  });
 });
 
 describe("RBAC centralized permission matrix", () => {

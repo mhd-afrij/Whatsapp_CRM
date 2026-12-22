@@ -68,6 +68,9 @@ export default function SharedInboxPage() {
   const [loading, setLoading] = useState(true);
   const [mobileShowThread, setMobileShowThread] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [savedReplies, setSavedReplies] = useState<
+    Array<{ id: string; title: string; shortcut: string; content: string }>
+  >([]);
 
   useEffect(() => {
     let active = true;
@@ -175,6 +178,13 @@ export default function SharedInboxPage() {
       if (waResult.items.length > 0) {
         setSelectedId((prev) => prev || waResult.items[0].id);
       }
+      apiRequest<{
+        data: Array<{ id: string; title: string; shortcut: string; content: string }>;
+      }>("/api/whatsapp/saved-replies")
+        .then((sr) => {
+          if (active) setSavedReplies(sr.data ?? []);
+        })
+        .catch(() => undefined);
       setLoading(false);
     }
 
@@ -689,7 +699,37 @@ export default function SharedInboxPage() {
 
             </div>
 
-            <div className="p-4 bg-surface border-t border-border">
+            <div className="p-4 bg-surface border-t border-border space-y-2">
+              {sendError && (
+                <div className="px-3 py-1.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-[12px] flex items-center justify-between">
+                  <span>{sendError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSendError(null)}
+                    className="underline text-[11px] cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+              {savedReplies.length > 0 && !isPrivateNoteMode && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  <span className="text-[11px] text-secondary-text shrink-0">
+                    Saved:
+                  </span>
+                  {savedReplies.map((sr) => (
+                    <button
+                      key={sr.id}
+                      type="button"
+                      onClick={() => setDraft(sr.content)}
+                      className="px-2 py-0.5 rounded-md bg-surface-container hover:bg-surface-variant text-[11px] text-on-surface whitespace-nowrap cursor-pointer"
+                      title={sr.content}
+                    >
+                      {sr.title}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div
                 className={cn(
                   "flex items-center space-x-2 border rounded-xl p-2 transition-colors",

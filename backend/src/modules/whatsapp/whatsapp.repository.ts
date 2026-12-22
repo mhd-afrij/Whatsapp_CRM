@@ -6,9 +6,12 @@ import { AppError } from "../auth/errors";
 import { phonesMatch } from "./phone";
 import type {
   WhatsAppAccountRecord,
+  WhatsAppChatNoteRecord,
   WhatsAppChatRecord,
   WhatsAppConnectionStatus,
+  WhatsAppMediaRecord,
   WhatsAppMessageRecord,
+  WhatsAppSavedReplyRecord,
 } from "./whatsapp.types";
 
 export interface WhatsAppSessionRow {
@@ -57,6 +60,24 @@ export class WhatsAppRepository {
 
   private memOutbox = new Map<string, WhatsAppOutboxRecord[]>();
   private memEvents = new Map<string, WhatsAppEventRecord[]>();
+  private memNotes = new Map<string, WhatsAppChatNoteRecord[]>();
+  private memSavedReplies: WhatsAppSavedReplyRecord[] = [
+    {
+      id: "sr-1",
+      title: "Greeting",
+      shortcut: "/hi",
+      content: "Hello! Thank you for contacting us on WhatsApp. How can we help you today?",
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: "sr-2",
+      title: "Follow-up",
+      shortcut: "/followup",
+      content: "Just checking in to see if you had any questions about our previous message.",
+      createdAt: new Date().toISOString(),
+    },
+  ];
+  private memMedia = new Map<string, WhatsAppMediaRecord>();
 
   private db() {
     const configured = isSupabaseAdminConfigured();
@@ -410,6 +431,128 @@ export class WhatsAppRepository {
       (b.lastMessageAt ?? "").localeCompare(a.lastMessageAt ?? ""),
     );
     return list.slice(offset, offset + limit);
+  }
+
+  async findChatById(chatId: string): Promise<WhatsAppChatRecord | null> {
+    for (const chats of this.memChats.values()) {
+      const found = chats.find((c) => c.id === chatId);
+      if (found) return found;
+    }
+    const supabase = this.db();
+    if (supabase) {
+      const { data } = await supabase
+        .from("whatsapp_chats")
+        .select("*")
+        .eq("id", chatId)
+        .maybeSingle();
+      if (data) return this.mapChat(data);
+    }
+    return null;
+  }
+
+  async updateChatMeta(
+    chatId: string,
+    patch: {
+      assignedUserId?: string | null;
+      status?: "Open" | "Closed" | "Archived";
+      labels?: string[];
+      unreadCount?: number;
+    },
+  ): Promise<WhatsAppChatRecord | null> {
+    const existing = await this.findChatById(chatId);
+    if (!existing) return null;
+    if (patch.assignedUserId !== undefined) {
+      existing.assignedUserId = patch.assignedUserId;
+    }
+    if (patch.status !== undefined) existing.status = patch.status;
+    if (patch.labels !== undefined) existing.labels = [...patch.labels];
+    if (patch.unreadCount !== undefined) existing.unreadCount = patch.unreadCount;
+
+    const list = this.memChats.get(existing.accountId) || [];
+    if (!list.some((c) => c.id === existing.id)) {
+      list.push(existing);
+      this.memChats.set(existing.accountId, list);
+    }
+
+    const supabase = this.db();
+    if (supabase) {
+      await supabase
+        .from("whatsapp_chats")
+        .update({
+          ...(patch.unreadCount !== undefined
+            ? { unread_count: patch.unreadCount }
+            : {}),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", chatId);
+    }
+    return existing;
+  }
+
+  async listChatNotes(chatId: string): Promise<WhatsAppChatNoteRecord[]> {
+    return [...(this.memNotes.get(chatId) || [])];
+  }
+
+  async addChatNote(
+    chatId: string,
+    authorId: string,
+    authorName: string,
+    content: string,
+  ): Promise<WhatsAppChatNoteRecord> {
+    const note: WhatsAppChatNoteRecord = {
+      id: randomUUID(),
+      chatId,
+      authorId,
+      authorName,
+      content,
+      createdAt: new Date().toISOString(),
+    };
+    const list = this.memNotes.get(chatId) || [];
+    list.push(note);
+    this.memNotes.set(chatId, list);
+    return note;
+  }
+
+  async listSavedReplies(): Promise<WhatsAppSavedReplyRecord[]> {
+    return [...this.memSavedReplies];
+  }
+
+  async createSavedReply(input: {
+    title: string;
+    shortcut: string;
+    content: string;
+  }): Promise<WhatsAppSavedReplyRecord> {
+    const reply: WhatsAppSavedReplyRecord = {
+      id: randomUUID(),
+      title: input.title,
+      shortcut: input.shortcut,
+      content: input.content,
+      createdAt: new Date().toISOString(),
+    };
+    this.memSavedReplies.unshift(reply);
+    return reply;
+  }
+
+  async deleteSavedReply(id: string): Promise<boolean> {
+    const before = this.memSavedReplies.length;
+    this.memSavedReplies = this.memSavedReplies.filter((r) => r.id !== id);
+    return this.memSavedReplies.length < before;
+  }
+
+  async saveMediaRecord(
+    input: Omit<WhatsAppMediaRecord, "id" | "createdAt">,
+  ): Promise<WhatsAppMediaRecord> {
+    const record: WhatsAppMediaRecord = {
+      ...input,
+      id: randomUUID(),
+      createdAt: new Date().toISOString(),
+    };
+    this.memMedia.set(record.id, record);
+    return record;
+  }
+
+  async getMediaRecord(id: string): Promise<WhatsAppMediaRecord | null> {
+    return this.memMedia.get(id) ?? null;
   }
 
   async enqueueOutbox(

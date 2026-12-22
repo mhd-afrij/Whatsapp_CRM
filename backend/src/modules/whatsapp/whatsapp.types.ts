@@ -41,4 +41,36 @@ export interface WhatsAppChatRecord {
   lastMessageId: string | null;
   lastMessageAt: string | null;
   unreadCount: number;
+  assignedUserId?: string | null;
+  status?: "Open" | "Closed" | "Archived";
+  labels?: string[];
+}
+
+export interface WhatsAppChatNoteRecord {
+  id: string;
+  chatId: string;
+  authorId: string;
+  authorName: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface WhatsAppSavedReplyRecord {
+  id: string;
+  title: string;
+  shortcut: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface WhatsAppMediaRecord {
+  id: string;
+  accountId: string;
+  userId: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  storagePath: string;
+  status: "ready" | "pending" | "failed";
+  createdAt: string;
 }

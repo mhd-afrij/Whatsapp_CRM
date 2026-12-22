@@ -1,9 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 
+import { crmRepository } from "../../db/crm.repository";
 import { apiRateLimiter } from "../../middleware/rate-limit";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
 import { mediaService } from "../media/media.service";
 import { whatsappManager } from "./whatsapp.manager";
+import { whatsappRepository } from "./whatsapp.repository";
 
 export const whatsappMultiRouter = Router();
 
@@ -391,5 +394,386 @@ whatsappMultiRouter.post(
     response.status(message.status === "queued" ? 202 : 201).json({
       data: message,
     });
+  },
+);
+
+// Chat-by-ID endpoints (verifying owning WhatsApp account belongs to caller)
+async function authorizeChat(request: Request, response: Response) {
+  const chatId = String(request.params.chatId);
+  const userId = getUserId(request);
+  const chat = await whatsappRepository.findChatById(chatId);
+  if (!chat) {
+    response.status(404).json({ error: "Chat not found", code: "not_found" });
+    return null;
+  }
+  const account = await whatsappManager.getAccountForUser(chat.accountId, userId);
+  if (!account) {
+    response.status(404).json({ error: "Chat not found", code: "not_found" });
+    return null;
+  }
+  return { chat, account, userId };
+}
+
+whatsappMultiRouter.get(
+  "/chats/:chatId/messages",
+  requirePermission("inbox.view_assigned"),
+  async (request: Request, response: Response) => {
+    const authz = await authorizeChat(request, response);
+    if (!authz) return;
+    const cursor =
+      typeof request.query.cursor === "string" ? request.query.cursor : undefined;
+    const limit =
+      typeof request.query.limit === "string"
+        ? Number(request.query.limit)
+        : undefined;
+    const data = await whatsappManager.listMessages(
+      authz.chat.accountId,
+      authz.userId,
+      {
+        remoteJid: authz.chat.remoteJid,
+        ...(cursor ? { cursor } : {}),
+        ...(limit !== undefined && Number.isFinite(limit) ? { limit } : {}),
+      },
+    );
+    response.json({ data });
+  },
+);
+
+whatsappMultiRouter.post(
+  "/chats/:chatId/messages",
+  requirePermission("whatsapp.messages.send"),
+  async (request: Request, response: Response) => {
+    const authz = await authorizeChat(request, response);
+    if (!authz) return;
+    const { text, idempotencyKey, queueIfOffline } = request.body || {};
+    if (typeof text !== "string" || !text.trim()) {
+      response
+        .status(400)
+        .json({ error: "'text' is required", code: "bad_request" });
+      return;
+    }
+    const message = await whatsappManager.sendTextMessage(
+      authz.chat.accountId,
+      authz.userId,
+      authz.chat.remoteJid,
+      text,
+      {
+        ...(typeof idempotencyKey === "string" && idempotencyKey.trim()
+          ? { idempotencyKey: idempotencyKey.trim() }
+          : {}),
+        ...(typeof queueIfOffline === "boolean" ? { queueIfOffline } : {}),
+      },
+    );
+    response.status(message.status === "queued" ? 202 : 201).json({
+      data: message,
+    });
+  },
+);
+
+whatsappMultiRouter.patch(
+  "/chats/:chatId/read",
+  requirePermission("inbox.view_assigned"),
+  async (request: Request, response: Response) => {
+    const authz = await authorizeChat(request, response);
+    if (!authz) return;
+    const unreadCount =
+      typeof request.body?.unread === "boolean" && request.body.unread ? 1 : 0;
+    const updated = await whatsappRepository.updateChatMeta(authz.chat.id, {
+      unreadCount,
+    });
+    whatsappManager.emit("whatsapp:chat:updated", {
+      accountId: authz.chat.accountId,
+      userId: authz.userId,
+      chat: updated,
+    });
+    response.json({ data: updated });
+  },
+);
+
+whatsappMultiRouter.patch(
+  "/chats/:chatId/assign",
+  requirePermission("inbox.assign"),
+  async (request: Request, response: Response) => {
+    const authz = await authorizeChat(request, response);
+    if (!authz) return;
+    const assignedUserId =
+      request.body?.userId === null
+        ? null
+        : typeof request.body?.userId === "string"
+          ? request.body.userId
+          : authz.userId;
+    const updated = await whatsappRepository.updateChatMeta(authz.chat.id, {
+      assignedUserId,
+    });
+    whatsappManager.emit("whatsapp:conversation:assigned", {
+      accountId: authz.chat.accountId,
+      userId: authz.userId,
+      chat: updated,
+      assignedUserId,
+    });
+    response.json({ data: updated });
+  },
+);
+
+whatsappMultiRouter.patch(
+  "/chats/:chatId/status",
+  requirePermission("inbox.view_assigned"),
+  async (request: Request, response: Response) => {
+    const authz = await authorizeChat(request, response);
+    if (!authz) return;
+    const status = request.body?.status;
+    if (!["Open", "Closed", "Archived"].includes(status)) {
+      response.status(400).json({
+        error: "Status must be Open, Closed, or Archived",
+        code: "bad_request",
+      });
+      return;
+    }
+    const updated = await whatsappRepository.updateChatMeta(authz.chat.id, {
+      status,
+    });
+    response.json({ data: updated });
+  },
+);
+
+whatsappMultiRouter.patch(
+  "/chats/:chatId/labels",
+  requirePermission("collab.tags.manage"),
+  async (request: Request, response: Response) => {
+    const authz = await authorizeChat(request, response);
+    if (!authz) return;
+    const labels = Array.isArray(request.body?.labels)
+      ? request.body.labels.filter((l: unknown): l is string => typeof l === "string")
+      : null;
+    if (!labels) {
+      response
+        .status(400)
+        .json({ error: "labels array is required", code: "bad_request" });
+      return;
+    }
+    const updated = await whatsappRepository.updateChatMeta(authz.chat.id, {
+      labels,
+    });
+    response.json({ data: updated });
+  },
+);
+
+whatsappMultiRouter.get(
+  "/chats/:chatId/notes",
+  requirePermission("collab.notes.view"),
+  async (request: Request, response: Response) => {
+    const authz = await authorizeChat(request, response);
+    if (!authz) return;
+    const notes = await whatsappRepository.listChatNotes(authz.chat.id);
+    response.json({ data: notes });
+  },
+);
+
+whatsappMultiRouter.post(
+  "/chats/:chatId/notes",
+  requirePermission("collab.notes.manage"),
+  async (request: Request, response: Response) => {
+    const authz = await authorizeChat(request, response);
+    if (!authz) return;
+    const content = request.body?.content;
+    if (typeof content !== "string" || !content.trim()) {
+      response
+        .status(400)
+        .json({ error: "Note content is required", code: "bad_request" });
+      return;
+    }
+    // Private notes are stored separately and NEVER sent to Baileys/WhatsApp.
+    const note = await whatsappRepository.addChatNote(
+      authz.chat.id,
+      authz.userId,
+      request.auth?.user.name ?? "Agent",
+      content.trim(),
+    );
+    response.status(201).json({ data: note });
+  },
+);
+
+// WhatsApp Contact APIs
+whatsappMultiRouter.get(
+  "/contacts",
+  requirePermission("crm.contact.view"),
+  async (_request: Request, response: Response) => {
+    const contacts = await crmRepository.listContacts();
+    response.json({ data: contacts });
+  },
+);
+
+whatsappMultiRouter.get(
+  "/contacts/:contactId",
+  requirePermission("crm.contact.view"),
+  async (request: Request, response: Response) => {
+    const contacts = await crmRepository.listContacts();
+    const contact = contacts.find((c) => c.id === String(request.params.contactId));
+    if (!contact) {
+      response.status(404).json({ error: "Contact not found", code: "not_found" });
+      return;
+    }
+    response.json({ data: contact });
+  },
+);
+
+whatsappMultiRouter.patch(
+  "/contacts/:contactId",
+  requirePermission("crm.contact.manage"),
+  async (request: Request, response: Response) => {
+    const contacts = await crmRepository.listContacts();
+    const contact = contacts.find((c) => c.id === String(request.params.contactId));
+    if (!contact) {
+      response.status(404).json({ error: "Contact not found", code: "not_found" });
+      return;
+    }
+    const { name, email, company, role, tags } = request.body || {};
+    if (typeof name === "string" && name.trim()) contact.name = name.trim();
+    if (typeof email === "string") contact.email = email.trim();
+    if (typeof company === "string") contact.company = company.trim();
+    if (typeof role === "string") contact.role = role.trim();
+    if (Array.isArray(tags)) {
+      contact.tags = tags.filter((t: unknown): t is string => typeof t === "string");
+    }
+    response.json({ data: contact });
+  },
+);
+
+whatsappMultiRouter.get(
+  "/contacts/:contactId/history",
+  requirePermission("crm.contact.view"),
+  async (request: Request, response: Response) => {
+    const contactId = String(request.params.contactId);
+    const accounts = await whatsappManager.listAccountsForUser(getUserId(request));
+    const history = [];
+    for (const acc of accounts) {
+      const msgs = await whatsappManager.listMessages(acc.id, getUserId(request));
+      history.push(...msgs.filter((m) => m.contactId === contactId));
+    }
+    response.json({ data: history });
+  },
+);
+
+// WhatsApp Private Media APIs
+whatsappMultiRouter.post(
+  "/media",
+  requirePermission("media.upload"),
+  async (request: Request, response: Response) => {
+    const { accountId, fileName, mimeType, size } = request.body || {};
+    const userId = getUserId(request);
+    if (typeof accountId !== "string" || !accountId.trim()) {
+      response
+        .status(400)
+        .json({ error: "accountId is required", code: "bad_request" });
+      return;
+    }
+    const account = await whatsappManager.getAccountForUser(accountId, userId);
+    if (!account) {
+      notFound(response);
+      return;
+    }
+    const check = await mediaService.validateUpload(
+      String(fileName ?? "upload.bin"),
+      String(mimeType ?? "application/octet-stream"),
+      Number(size ?? 0),
+    );
+    if (!check.ok) {
+      response.status(400).json({
+        error: check.reason ?? "Invalid media upload",
+        code: "invalid_media",
+      });
+      return;
+    }
+    const record = await whatsappRepository.saveMediaRecord({
+      accountId,
+      userId,
+      fileName: String(fileName ?? "upload.bin"),
+      mimeType: String(mimeType),
+      size: Number(size),
+      storagePath: `private/${accountId}/${randomUUID()}`,
+      status: "ready",
+    });
+    response.status(201).json({ data: record });
+  },
+);
+
+whatsappMultiRouter.get(
+  "/media/:mediaId",
+  requirePermission("media.view"),
+  async (request: Request, response: Response) => {
+    const record = await whatsappRepository.getMediaRecord(
+      String(request.params.mediaId),
+    );
+    if (!record) {
+      response.status(404).json({ error: "Media not found", code: "not_found" });
+      return;
+    }
+    const account = await whatsappManager.getAccountForUser(
+      record.accountId,
+      getUserId(request),
+    );
+    if (!account) {
+      response.status(404).json({ error: "Media not found", code: "not_found" });
+      return;
+    }
+    response.json({
+      data: {
+        ...record,
+        signedUrl: `/api/whatsapp/media/${record.id}/stream`,
+        expiresIn: 300,
+      },
+    });
+  },
+);
+
+// Saved Replies APIs
+whatsappMultiRouter.get(
+  "/saved-replies",
+  requirePermission("inbox.view_assigned"),
+  async (_request: Request, response: Response) => {
+    response.json({ data: await whatsappRepository.listSavedReplies() });
+  },
+);
+
+whatsappMultiRouter.post(
+  "/saved-replies",
+  requirePermission("collab.tags.manage"),
+  async (request: Request, response: Response) => {
+    const { title, shortcut, content } = request.body || {};
+    if (
+      typeof title !== "string" ||
+      typeof content !== "string" ||
+      !title.trim() ||
+      !content.trim()
+    ) {
+      response.status(400).json({
+        error: "title and content are required",
+        code: "bad_request",
+      });
+      return;
+    }
+    const reply = await whatsappRepository.createSavedReply({
+      title: title.trim(),
+      shortcut: typeof shortcut === "string" ? shortcut.trim() : "",
+      content: content.trim(),
+    });
+    response.status(201).json({ data: reply });
+  },
+);
+
+whatsappMultiRouter.delete(
+  "/saved-replies/:id",
+  requirePermission("collab.tags.manage"),
+  async (request: Request, response: Response) => {
+    const ok = await whatsappRepository.deleteSavedReply(
+      String(request.params.id),
+    );
+    if (!ok) {
+      response
+        .status(404)
+        .json({ error: "Saved reply not found", code: "not_found" });
+      return;
+    }
+    response.json({ data: { deleted: true } });
   },
 );

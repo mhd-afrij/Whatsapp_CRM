@@ -10,6 +10,7 @@ export const FORWARDED_WHATSAPP_EVENTS = [
   "whatsapp:message:sent",
   "whatsapp:message:updated",
   "whatsapp:chat:updated",
+  "whatsapp:conversation:assigned",
   "whatsapp:account:created",
   "whatsapp:account:updated",
   "whatsapp:account:deleted",

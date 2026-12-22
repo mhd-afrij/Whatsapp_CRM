@@ -141,6 +141,76 @@ describe("WhatsApp Multi-Account System, Phone Matching & Outbox", () => {
       .expect(200);
     expect(readRes.body.data.unreadCount).toBe(0);
 
+    // Chat-by-ID endpoints: assign, status, labels, private notes, and ownership isolation
+    const chatId = readRes.body.data.id as string;
+
+    await request(app)
+      .patch(`/api/whatsapp/chats/${chatId}/assign`)
+      .set(bearer(SARAH))
+      .send({ userId: ALEX.id })
+      .expect(404);
+
+    await request(app)
+      .patch(`/api/whatsapp/chats/${chatId}/status`)
+      .set(bearer(ALEX))
+      .send({ status: "Closed" })
+      .expect(200);
+
+    const noteRes = await request(app)
+      .post(`/api/whatsapp/chats/${chatId}/notes`)
+      .set(bearer(ALEX))
+      .send({ content: "Private internal note" })
+      .expect(201);
+    expect(noteRes.body.data.content).toBe("Private internal note");
+
+    const notesList = await request(app)
+      .get(`/api/whatsapp/chats/${chatId}/notes`)
+      .set(bearer(ALEX))
+      .expect(200);
+    expect(notesList.body.data).toHaveLength(1);
+
+    // Private media upload validation + signed URL retrieval
+    const mediaRes = await request(app)
+      .post("/api/whatsapp/media")
+      .set(bearer(ALEX))
+      .send({
+        accountId,
+        fileName: "quote.pdf",
+        mimeType: "application/pdf",
+        size: 12000,
+      })
+      .expect(201);
+    const mediaId = mediaRes.body.data.id as string;
+
+    await request(app)
+      .get(`/api/whatsapp/media/${mediaId}`)
+      .set(bearer(SARAH))
+      .expect(404);
+
+    const mediaGet = await request(app)
+      .get(`/api/whatsapp/media/${mediaId}`)
+      .set(bearer(ALEX))
+      .expect(200);
+    expect(mediaGet.body.data.signedUrl).toContain(mediaId);
+
+    // Saved replies CRUD
+    const srList = await request(app)
+      .get("/api/whatsapp/saved-replies")
+      .set(bearer(ALEX))
+      .expect(200);
+    expect(srList.body.data.length).toBeGreaterThan(0);
+
+    const srCreated = await request(app)
+      .post("/api/whatsapp/saved-replies")
+      .set(bearer(SARAH))
+      .send({ title: "Pricing", shortcut: "/price", content: "Here is our pricing." })
+      .expect(201);
+
+    await request(app)
+      .delete(`/api/whatsapp/saved-replies/${srCreated.body.data.id}`)
+      .set(bearer(SARAH))
+      .expect(200);
+
     await request(app)
       .delete(`/api/whatsapp/accounts/${accountId}`)
       .set(bearer(ALEX))
