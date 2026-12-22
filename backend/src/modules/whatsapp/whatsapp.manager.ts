@@ -566,10 +566,16 @@ export class WhatsAppManager extends EventEmitter {
       throw new AppError(404, "not_found", "Account not found");
     }
 
-    const jid = toJid(to);
-    const contactId = await whatsappRepository.findContactIdByPhone(
-      phoneFromJid(jid),
-    );
+    let jid = toJid(to);
+    if (jid.endsWith("@lid")) {
+      const resolved = await whatsappRepository.resolveLidPhone(accountId, jid);
+      if (resolved) {
+        jid = `${normalizePhoneDigits(resolved)}@s.whatsapp.net`;
+      }
+    }
+    const contactId = !jid.endsWith("@lid") && !jid.endsWith("@g.us")
+      ? await whatsappRepository.findContactIdByPhone(phoneFromJid(jid))
+      : null;
 
     if (!runtime.socket || runtime.account.status !== "CONNECTED") {
       if (!options.queueIfOffline) {
