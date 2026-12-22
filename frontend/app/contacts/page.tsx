@@ -27,7 +27,7 @@ export default function ContactsPage() {
   const [contacts, setContacts] = useState<CrmContact[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string>("");
-  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
 
   const [newName, setNewName] = useState("");
@@ -143,17 +143,19 @@ export default function ContactsPage() {
               <div className="text-[20px] leading-7 font-bold">
                 {contacts.length}
               </div>
-              <div className="text-success text-[12px] flex items-center gap-1">
-                <TrendingUp className="w-3.5 h-3.5" /> +12% this month
+              <div className="text-on-surface-variant text-[12px]">
+                All workspace contacts
               </div>
             </div>
             <div className="bg-surface p-4 rounded-xl border border-border flex flex-col gap-1">
               <div className="text-[12px] font-medium text-on-surface-variant">
                 Active Leads
               </div>
-              <div className="text-[20px] leading-7 font-bold">428</div>
-              <div className="text-success text-[12px] flex items-center gap-1">
-                <TrendingUp className="w-3.5 h-3.5" /> +5 new today
+              <div className="text-[20px] leading-7 font-bold">
+                {contacts.filter((c) => c.leadStatus !== "New Lead").length}
+              </div>
+              <div className="text-on-surface-variant text-[12px]">
+                In pipeline stages
               </div>
             </div>
             <div className="bg-surface p-4 rounded-xl border border-border flex flex-col gap-1">
@@ -390,7 +392,7 @@ export default function ContactsPage() {
 
         {/* Slide-over Customer Profile Drawer */}
         {drawerOpen && selectedContact && (
-          <aside className="hidden lg:flex w-96 bg-surface border border-border rounded-xl flex-col shadow-sm overflow-hidden shrink-0">
+          <aside className="fixed inset-y-0 right-0 z-40 w-80 sm:w-96 xl:static xl:w-80 bg-surface border border-border rounded-none xl:rounded-xl flex flex-col shadow-xl xl:shadow-sm overflow-hidden shrink-0">
             <div className="p-4 border-b border-border flex items-center justify-between bg-surface-container-low">
               <div className="text-[16px] leading-6 font-semibold">
                 Customer Profile
