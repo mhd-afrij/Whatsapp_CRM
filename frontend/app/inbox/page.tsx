@@ -17,17 +17,23 @@ import {
   ArrowLeft,
   Check,
   CheckCheck,
+  ChevronDown,
   Clock,
+  Copy,
+  Download,
+  ExternalLink,
   FileText,
   Info,
   Loader2,
   Lock,
+  Maximize2,
   MessageSquarePlus,
   Mic,
   Paperclip,
   PanelRight,
   Plus,
   RefreshCw,
+  Reply,
   Search,
   Send,
   Smile,
@@ -312,6 +318,18 @@ export default function InboxPage() {
   const [showNewMessagesBtn, setShowNewMessagesBtn] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [nowMs, setNowMs] = useState<number>(0);
+  const [replyingTo, setReplyingTo] = useState<ThreadMessage | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    msg: ThreadMessage;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [viewerMedia, setViewerMedia] = useState<{
+    url: string;
+    type: string;
+  } | null>(null);
+  const [infoMessage, setInfoMessage] = useState<ThreadMessage | null>(null);
+  const [localReactions, setLocalReactions] = useState<Record<string, string>>({});
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const loadAll = useCallback(async () => {
@@ -791,6 +809,13 @@ export default function InboxPage() {
           messageType,
           mediaId,
           mediaUrl,
+          ...(replyingTo
+            ? {
+                quotedMessageId: replyingTo.messageId || replyingTo.id,
+                quotedContent: replyingTo.text,
+                quotedFromMe: replyingTo.kind === "outgoing",
+              }
+            : {}),
         }),
       });
       const sentMsg = mapRealtimeMsg(res.data);
@@ -809,6 +834,7 @@ export default function InboxPage() {
         ),
       );
       if (!retryText) setDraft("");
+      setReplyingTo(null);
       if (pendingFile?.previewUrl) URL.revokeObjectURL(pendingFile.previewUrl);
       setPendingFile(null);
       setTimeout(scrollToBottom, 50);
@@ -1851,8 +1877,25 @@ export default function InboxPage() {
                             </p>
                           </div>
                         ) : msg.kind === "outgoing" ? (
-                          <div className="flex justify-end">
-                            <div className="max-w-lg rounded-xl rounded-br-sm bg-[#0F3B30] border border-[#1B5646] px-3.5 py-2.5 space-y-1">
+                          <div className="flex justify-end group">
+                            <div
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                setContextMenu({ msg, x: e.clientX, y: e.clientY });
+                              }}
+                              className="relative max-w-lg rounded-xl rounded-br-sm bg-[#0F3B30] border border-[#1B5646] px-3.5 py-2.5 space-y-1"
+                            >
+                              <button
+                                type="button"
+                                aria-label="Message options"
+                                onClick={(e) => {
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  setContextMenu({ msg, x: rect.left, y: rect.bottom + 4 });
+                                }}
+                                className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition absolute top-1.5 right-1.5 p-0.5 rounded bg-black/30 text-[#EAF0F6] cursor-pointer"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
                               {msg.quotedContent && (
                                 <div className="px-2.5 py-1 rounded bg-black/25 border-l-2 border-[#1FD19A] text-[11px] text-[#93A1B0]">
                                   {msg.quotedContent}
@@ -1908,6 +1951,11 @@ export default function InboxPage() {
                                 </p>
                               )}
                               <div className="flex items-center justify-end gap-1.5 text-[11px] text-[#93A1B0]">
+                                {localReactions[msg.id] && (
+                                  <span className="px-1.5 py-0.5 rounded-full bg-black/30 text-[12px]">
+                                    {localReactions[msg.id]}
+                                  </span>
+                                )}
                                 {msg.isEdited && <span>Edited</span>}
                                 <span>{formatTime(msg.timestamp)}</span>
                                 <MessageTicks status={msg.status} />
@@ -1924,8 +1972,25 @@ export default function InboxPage() {
                             </div>
                           </div>
                         ) : (
-                          <div className="flex justify-start">
-                            <div className="max-w-lg rounded-xl rounded-bl-sm bg-[#16202A] border border-[#253240] px-3.5 py-2.5 space-y-1">
+                          <div className="flex justify-start group">
+                            <div
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                setContextMenu({ msg, x: e.clientX, y: e.clientY });
+                              }}
+                              className="relative max-w-lg rounded-xl rounded-bl-sm bg-[#16202A] border border-[#253240] px-3.5 py-2.5 space-y-1"
+                            >
+                              <button
+                                type="button"
+                                aria-label="Message options"
+                                onClick={(e) => {
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  setContextMenu({ msg, x: rect.left, y: rect.bottom + 4 });
+                                }}
+                                className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition absolute top-1.5 right-1.5 p-0.5 rounded bg-black/30 text-[#EAF0F6] cursor-pointer"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
                               {activeConv.isGroup && msg.senderName && (
                                 <p className="text-[11px] font-semibold text-[#1FD19A]">
                                   {msg.senderName}
@@ -1989,6 +2054,11 @@ export default function InboxPage() {
                                 </p>
                               )}
                               <div className="flex items-center justify-end gap-1.5 text-[11px] text-[#93A1B0]">
+                                {localReactions[msg.id] && (
+                                  <span className="px-1.5 py-0.5 rounded-full bg-black/30 text-[12px]">
+                                    {localReactions[msg.id]}
+                                  </span>
+                                )}
                                 {msg.isEdited && <span>Edited</span>}
                                 <span>{formatTime(msg.timestamp)}</span>
                               </div>
@@ -2013,6 +2083,24 @@ export default function InboxPage() {
 
               {/* Composer */}
               <div className="p-3 bg-[#111820] border-t border-[#222D38] space-y-2 relative">
+                {replyingTo && (
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#0A0F14] border-l-2 border-[#1FD19A] text-[12px]">
+                    <div className="min-w-0">
+                      <p className="text-[#1FD19A] font-medium text-[11px]">
+                        Replying to {replyingTo.kind === "outgoing" ? "yourself" : activeConv.name}
+                      </p>
+                      <p className="text-[#93A1B0] truncate">{replyingTo.text}</p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Cancel reply"
+                      onClick={() => setReplyingTo(null)}
+                      className="text-[#93A1B0] hover:text-[#EAF0F6] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
                 {showSavedMenu && savedReplies.length > 0 && (
                   <div className="absolute bottom-full left-3 right-3 mb-2 rounded-xl bg-[#111820] border border-[#222D38] p-2 space-y-1 shadow-lg max-h-48 overflow-y-auto">
                     {savedReplies.map((sr) => (
@@ -2381,6 +2469,312 @@ export default function InboxPage() {
                 <Plus className="w-3.5 h-3.5" /> Add saved reply
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Message Context Menu */}
+      {contextMenu && activeConv && (
+        <div
+          className="fixed inset-0 z-50"
+          onClick={() => setContextMenu(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              left: Math.min(contextMenu.x, typeof window !== "undefined" ? window.innerWidth - 230 : contextMenu.x),
+              top: Math.min(contextMenu.y, typeof window !== "undefined" ? window.innerHeight - 360 : contextMenu.y),
+            }}
+            className="fixed w-56 rounded-xl bg-[#16202A] border border-[#253240] shadow-2xl p-1.5 text-[12px] text-[#EAF0F6] space-y-1"
+          >
+            {/* Quick Emoji Reaction Bar */}
+            <div className="flex items-center justify-between px-1.5 py-1 border-b border-white/[0.06]">
+              {["👌", "👍", "❤️", "😂", "😮", "😢"].map((em) => (
+                <button
+                  key={em}
+                  type="button"
+                  onClick={() => {
+                    const target = contextMenu.msg;
+                    setContextMenu(null);
+                    setLocalReactions((prev) => ({ ...prev, [target.id]: em }));
+                    if (activeConv.chatDbId) {
+                      void apiRequest(
+                        `/api/whatsapp/chats/${activeConv.chatDbId}/messages/${encodeURIComponent(
+                          target.messageId || target.id,
+                        )}/react`,
+                        {
+                          method: "POST",
+                          body: JSON.stringify({
+                            emoji: em,
+                            fromMe: target.kind === "outgoing",
+                          }),
+                        },
+                      ).catch(() => undefined);
+                    }
+                  }}
+                  className="w-7 h-7 rounded-full hover:bg-white/[0.08] flex items-center justify-center text-[15px] cursor-pointer"
+                >
+                  {em}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setReplyingTo(contextMenu.msg);
+                setContextMenu(null);
+              }}
+              className="w-full px-2.5 py-1.5 rounded-lg hover:bg-white/[0.06] flex items-center gap-2.5 cursor-pointer"
+            >
+              <Reply className="w-3.5 h-3.5 text-[#93A1B0]" />
+              <span>Reply</span>
+            </button>
+
+            {contextMenu.msg.mediaUrl && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewerMedia({
+                      url: resolveApiUrl(contextMenu.msg.mediaUrl!),
+                      type: contextMenu.msg.type,
+                    });
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-white/[0.06] flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Maximize2 className="w-3.5 h-3.5 text-[#93A1B0]" />
+                  <span>Open in viewer</span>
+                </button>
+                <a
+                  href={resolveApiUrl(contextMenu.msg.mediaUrl)}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() => setContextMenu(null)}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-white/[0.06] flex items-center gap-2.5 cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-[#93A1B0]" />
+                  <span>Open file</span>
+                </a>
+                <a
+                  href={resolveApiUrl(contextMenu.msg.mediaUrl)}
+                  download
+                  onClick={() => setContextMenu(null)}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-white/[0.06] flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#93A1B0]" />
+                  <span>Save as...</span>
+                </a>
+              </>
+            )}
+
+            {contextMenu.msg.kind === "outgoing" && !contextMenu.msg.isDeleted && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = contextMenu.msg;
+                  setContextMenu(null);
+                  if (!activeConv.chatDbId) return;
+                  void apiRequest(
+                    `/api/whatsapp/chats/${activeConv.chatDbId}/messages/${encodeURIComponent(
+                      target.messageId || target.id,
+                    )}`,
+                    {
+                      method: "DELETE",
+                      body: JSON.stringify({ scope: "everyone", fromMe: true }),
+                    },
+                  )
+                    .then(() => {
+                      setConversations((prev) =>
+                        prev.map((c) =>
+                          c.id === activeConv.id
+                            ? {
+                                ...c,
+                                messages: c.messages.map((m) =>
+                                  m.id === target.id
+                                    ? {
+                                        ...m,
+                                        isDeleted: true,
+                                        text: "This message was deleted",
+                                      }
+                                    : m,
+                                ),
+                              }
+                            : c,
+                        ),
+                      );
+                    })
+                    .catch(() => undefined);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg hover:bg-white/[0.06] text-[#FF8A8F] flex items-center gap-2.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete for everyone</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                const target = contextMenu.msg;
+                setContextMenu(null);
+                setConversations((prev) =>
+                  prev.map((c) =>
+                    c.id === activeConv.id
+                      ? {
+                          ...c,
+                          messages: c.messages.filter((m) => m.id !== target.id),
+                        }
+                      : c,
+                  ),
+                );
+                if (activeConv.chatDbId) {
+                  void apiRequest(
+                    `/api/whatsapp/chats/${activeConv.chatDbId}/messages/${encodeURIComponent(
+                      target.messageId || target.id,
+                    )}`,
+                    {
+                      method: "DELETE",
+                      body: JSON.stringify({
+                        scope: "me",
+                        fromMe: target.kind === "outgoing",
+                      }),
+                    },
+                  ).catch(() => undefined);
+                }
+              }}
+              className="w-full px-2.5 py-1.5 rounded-lg hover:bg-white/[0.06] flex items-center gap-2.5 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-[#93A1B0]" />
+              <span>Delete for me</span>
+            </button>
+
+            <div className="border-t border-white/[0.06] pt-1 space-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setInfoMessage(contextMenu.msg);
+                  setContextMenu(null);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg hover:bg-white/[0.06] flex items-center gap-2.5 cursor-pointer"
+              >
+                <Info className="w-3.5 h-3.5 text-[#93A1B0]" />
+                <span>Message info</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setContextMenu(null);
+                  void handleLoadOlder();
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg hover:bg-white/[0.06] flex items-center gap-2.5 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-[#93A1B0]" />
+                <span>Reload earlier messages</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(contextMenu.msg.text || "");
+                  setContextMenu(null);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg hover:bg-white/[0.06] flex items-center gap-2.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5 text-[#93A1B0]" />
+                <span>Copy message</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(
+                    contextMenu.msg.messageId || contextMenu.msg.id,
+                  );
+                  setContextMenu(null);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg hover:bg-white/[0.06] flex items-center gap-2.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5 text-[#93A1B0]" />
+                <span>Copy message ID</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Media Viewer Lightbox */}
+      {viewerMedia && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
+          onClick={() => setViewerMedia(null)}
+        >
+          <button
+            type="button"
+            aria-label="Close viewer"
+            onClick={() => setViewerMedia(null)}
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/10 text-white cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <div onClick={(e) => e.stopPropagation()} className="max-w-4xl max-h-[85vh]">
+            {viewerMedia.type === "video" ? (
+              <video
+                src={viewerMedia.url}
+                crossOrigin="use-credentials"
+                controls
+                autoPlay
+                className="max-h-[85vh] rounded-xl"
+              />
+            ) : (
+              <img
+                src={viewerMedia.url}
+                crossOrigin="use-credentials"
+                alt="Media preview"
+                className="max-h-[85vh] rounded-xl object-contain"
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Message Info Modal */}
+      {infoMessage && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          onClick={() => setInfoMessage(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-xl bg-[#111820] border border-[#222D38] p-5 space-y-3 text-[12px]"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-[14px] font-semibold">Message info</h3>
+              <button
+                type="button"
+                onClick={() => setInfoMessage(null)}
+                className="text-[#93A1B0] hover:text-[#EAF0F6] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-1.5 text-[#93A1B0]">
+              <p>
+                <span className="text-[#EAF0F6]">Direction:</span>{" "}
+                {infoMessage.kind}
+              </p>
+              <p>
+                <span className="text-[#EAF0F6]">Status:</span>{" "}
+                {infoMessage.status || "received"}
+              </p>
+              <p>
+                <span className="text-[#EAF0F6]">Time:</span>{" "}
+                {new Date(infoMessage.timestamp).toLocaleString()}
+              </p>
+              <p className="break-all">
+                <span className="text-[#EAF0F6]">Message ID:</span>{" "}
+                {infoMessage.messageId || infoMessage.id}
+              </p>
+            </div>
           </div>
         </div>
       )}

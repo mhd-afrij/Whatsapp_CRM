@@ -556,7 +556,13 @@ export class WhatsAppManager extends EventEmitter {
     userId: string,
     to: string,
     text: string,
-    options: { idempotencyKey?: string; queueIfOffline?: boolean } = {},
+    options: {
+      idempotencyKey?: string;
+      queueIfOffline?: boolean;
+      quotedMessageId?: string;
+      quotedContent?: string;
+      quotedFromMe?: boolean;
+    } = {},
   ): Promise<WhatsAppMessageRecord> {
     if (options.idempotencyKey) {
       const cacheKey = `${accountId}:${options.idempotencyKey}`;
@@ -650,11 +656,31 @@ export class WhatsAppManager extends EventEmitter {
       mediaUrl: null,
       status: "sending",
       timestamp: new Date().toISOString(),
+      ...(options.quotedMessageId
+        ? { quotedMessageId: options.quotedMessageId }
+        : {}),
+      ...(options.quotedContent
+        ? { quotedContent: options.quotedContent }
+        : {}),
     };
     await whatsappRepository.insertMessage(record);
 
     try {
-      const sent = await runtime.socket.sendMessage(jid, { text });
+      const sendOpts = options.quotedMessageId
+        ? {
+            quoted: {
+              key: {
+                remoteJid: jid,
+                fromMe: Boolean(options.quotedFromMe),
+                id: options.quotedMessageId,
+              },
+              message: {
+                conversation: options.quotedContent || "",
+              },
+            },
+          }
+        : undefined;
+      const sent = await runtime.socket.sendMessage(jid, { text }, sendOpts);
       const providerId =
         typeof sent?.key?.id === "string" && sent.key.id
           ? sent.key.id
@@ -702,6 +728,71 @@ export class WhatsAppManager extends EventEmitter {
       );
       throw new AppError(502, "send_failed", "Failed to send WhatsApp message");
     }
+  }
+
+  async reactToMessage(
+    accountId: string,
+    userId: string,
+    remoteJid: string,
+    targetMessageId: string,
+    emoji: string,
+    fromMe: boolean,
+  ): Promise<void> {
+    const runtime = await this.ensureRuntime(accountId, userId);
+    if (!runtime || !runtime.socket || runtime.account.status !== "CONNECTED") {
+      throw new AppError(409, "not_connected", "WhatsApp account is not connected");
+    }
+    let jid = toJid(remoteJid);
+    if (jid.endsWith("@lid")) {
+      const resolved = await whatsappRepository.resolveLidPhone(accountId, jid);
+      if (resolved) jid = `${normalizePhoneDigits(resolved)}@s.whatsapp.net`;
+    }
+    await runtime.socket.sendMessage(jid, {
+      react: {
+        text: emoji,
+        key: { remoteJid: jid, fromMe, id: targetMessageId },
+      },
+    });
+  }
+
+  async deleteMessage(
+    accountId: string,
+    userId: string,
+    remoteJid: string,
+    targetMessageId: string,
+    scope: "everyone" | "me",
+    fromMe: boolean,
+  ): Promise<WhatsAppMessageRecord | null> {
+    const runtime = await this.ensureRuntime(accountId, userId);
+    if (!runtime) {
+      throw new AppError(404, "not_found", "Account not found");
+    }
+    let jid = toJid(remoteJid);
+    if (jid.endsWith("@lid")) {
+      const resolved = await whatsappRepository.resolveLidPhone(accountId, jid);
+      if (resolved) jid = `${normalizePhoneDigits(resolved)}@s.whatsapp.net`;
+    }
+    if (scope === "everyone") {
+      if (!runtime.socket || runtime.account.status !== "CONNECTED") {
+        throw new AppError(409, "not_connected", "WhatsApp account is not connected");
+      }
+      await runtime.socket.sendMessage(jid, {
+        delete: { remoteJid: jid, fromMe, id: targetMessageId },
+      });
+    }
+    const updated = await whatsappRepository.markMessageDeleted(
+      accountId,
+      targetMessageId,
+    );
+    if (updated) {
+      this.emit("whatsapp:message:updated", {
+        accountId,
+        userId,
+        message: updated,
+        status: updated.status,
+      });
+    }
+    return updated;
   }
 
   async sendMediaMessage(

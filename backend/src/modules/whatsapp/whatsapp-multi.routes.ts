@@ -348,8 +348,16 @@ whatsappMultiRouter.get(
 whatsappMultiRouter.post(
   "/accounts/:accountId/messages",
   async (request: Request, response: Response) => {
-    const { to, text, idempotencyKey, queueIfOffline, media } =
-      request.body || {};
+    const {
+      to,
+      text,
+      idempotencyKey,
+      queueIfOffline,
+      media,
+      quotedMessageId,
+      quotedContent,
+      quotedFromMe,
+    } = request.body || {};
     if (
       typeof to !== "string" ||
       typeof text !== "string" ||
@@ -390,6 +398,11 @@ whatsappMultiRouter.post(
           ? { idempotencyKey: idempotencyKey.trim() }
           : {}),
         ...(typeof queueIfOffline === "boolean" ? { queueIfOffline } : {}),
+        ...(typeof quotedMessageId === "string" && quotedMessageId.trim()
+          ? { quotedMessageId: quotedMessageId.trim() }
+          : {}),
+        ...(typeof quotedContent === "string" ? { quotedContent } : {}),
+        ...(typeof quotedFromMe === "boolean" ? { quotedFromMe } : {}),
       },
     );
     response.status(message.status === "queued" ? 202 : 201).json({
@@ -446,8 +459,17 @@ whatsappMultiRouter.post(
   async (request: Request, response: Response) => {
     const authz = await authorizeChat(request, response);
     if (!authz) return;
-    const { text, mediaId, messageType, mediaUrl, idempotencyKey, queueIfOffline } =
-      request.body || {};
+    const {
+      text,
+      mediaId,
+      messageType,
+      mediaUrl,
+      idempotencyKey,
+      queueIfOffline,
+      quotedMessageId,
+      quotedContent,
+      quotedFromMe,
+    } = request.body || {};
     if (typeof mediaId === "string" && mediaId.trim()) {
       const { record, buffer } = await whatsappMediaService.getMediaBuffer({
         mediaId: mediaId.trim(),
@@ -502,11 +524,56 @@ whatsappMultiRouter.post(
           ? { idempotencyKey: idempotencyKey.trim() }
           : {}),
         ...(typeof queueIfOffline === "boolean" ? { queueIfOffline } : {}),
+        ...(typeof quotedMessageId === "string" && quotedMessageId.trim()
+          ? { quotedMessageId: quotedMessageId.trim() }
+          : {}),
+        ...(typeof quotedContent === "string" ? { quotedContent } : {}),
+        ...(typeof quotedFromMe === "boolean" ? { quotedFromMe } : {}),
       },
     );
     response.status(message.status === "queued" ? 202 : 201).json({
       data: message,
     });
+  },
+);
+
+whatsappMultiRouter.post(
+  "/chats/:chatId/messages/:messageId/react",
+  requirePermission("whatsapp.messages.send"),
+  async (request: Request, response: Response) => {
+    const authz = await authorizeChat(request, response);
+    if (!authz) return;
+    const emoji = typeof request.body?.emoji === "string" ? request.body.emoji : "";
+    const fromMe = Boolean(request.body?.fromMe);
+    await whatsappManager.reactToMessage(
+      authz.chat.accountId,
+      authz.userId,
+      authz.chat.remoteJid,
+      String(request.params.messageId),
+      emoji,
+      fromMe,
+    );
+    response.json({ data: { ok: true, emoji } });
+  },
+);
+
+whatsappMultiRouter.delete(
+  "/chats/:chatId/messages/:messageId",
+  requirePermission("whatsapp.messages.send"),
+  async (request: Request, response: Response) => {
+    const authz = await authorizeChat(request, response);
+    if (!authz) return;
+    const scope = request.body?.scope === "everyone" ? "everyone" : "me";
+    const fromMe = Boolean(request.body?.fromMe);
+    const updated = await whatsappManager.deleteMessage(
+      authz.chat.accountId,
+      authz.userId,
+      authz.chat.remoteJid,
+      String(request.params.messageId),
+      scope,
+      fromMe,
+    );
+    response.json({ data: updated });
   },
 );
 
