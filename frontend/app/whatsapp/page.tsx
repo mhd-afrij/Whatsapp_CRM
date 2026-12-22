@@ -2,21 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import QRCode from "qrcode";
-import {
-  CheckCircle2,
-  Clock,
-  Link2Off,
-  Loader2,
-  MessageSquare,
-  Plus,
-  QrCode,
-  RefreshCw,
-  Send,
-  Trash2,
-  Unplug,
-  Wifi,
-  WifiOff,
-} from "lucide-react";
+import { Loader2, Plus, RefreshCw, X } from "lucide-react";
 import { AppShell } from "@/components/crm/AppShell";
 import { apiRequest } from "@/lib/api";
 import {
@@ -55,6 +41,7 @@ interface AccountDetails {
 }
 
 type AccountAction = "connect" | "disconnect" | "reconnect" | "unlink";
+type LinkMethod = "qr" | "phone";
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
@@ -93,9 +80,20 @@ function formatTime(timestamp: string): string {
     : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+function formatLastConnected(lastConnectedAt: string | null): string {
+  if (!lastConnectedAt) return "never connected";
+  const date = new Date(lastConnectedAt);
+  return Number.isNaN(date.getTime())
+    ? lastConnectedAt
+    : `last connected ${date.toLocaleString()}`;
+}
+
 export default function WhatsAppAccountsPage() {
   const [accounts, setAccounts] = useState<WhatsAppAccount[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [linkMethod, setLinkMethod] = useState<LinkMethod>("qr");
+
   const [qrCode, setQrCode] = useState<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [qrExpiresAt, setQrExpiresAt] = useState<string | null>(null);
@@ -103,9 +101,11 @@ export default function WhatsAppAccountsPage() {
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const [pairingLoading, setPairingLoading] = useState(false);
   const [now, setNow] = useState(0);
+
   useEffect(() => {
     queueMicrotask(() => setNow(Date.now()));
   }, []);
+
   const [newName, setNewName] = useState("");
   const [phone, setPhone] = useState("");
   const [messageText, setMessageText] = useState("");
@@ -173,7 +173,7 @@ export default function WhatsAppAccountsPage() {
       setChats(chatResponse.data ?? []);
       setDetails(detailsResponse.data);
     } catch {
-      // Keep the last known data; the polling fallback retries.
+      // Keep last known data; polling fallback retries.
     }
   }, []);
 
@@ -186,8 +186,10 @@ export default function WhatsAppAccountsPage() {
       queueMicrotask(() => {
         setQrCode(null);
         setQrExpiresAt(null);
+        setPairingCode(null);
         setMessages([]);
         setChats([]);
+        setDetails(null);
         setActiveChat(null);
       });
       return;
@@ -197,6 +199,7 @@ export default function WhatsAppAccountsPage() {
       setActiveChat(null);
       setQrCode(null);
       setQrExpiresAt(null);
+      setPairingCode(null);
     });
     queueMicrotask(() => {
       void loadQrState(selectedId);
@@ -226,6 +229,7 @@ export default function WhatsAppAccountsPage() {
       ) {
         setQrCode(null);
         setQrExpiresAt(null);
+        setPairingCode(null);
         void loadConversation(payload.accountId);
       }
     },
@@ -258,7 +262,6 @@ export default function WhatsAppAccountsPage() {
     },
   });
 
-  // Slow REST fallback only while the realtime socket is unavailable.
   useEffect(() => {
     if (realtimeConnected) return;
     const timer = setInterval(() => {
@@ -282,7 +285,7 @@ export default function WhatsAppAccountsPage() {
       queueMicrotask(() => setQrDataUrl(null));
       return;
     }
-    QRCode.toDataURL(qrCode, { width: 220, margin: 2 })
+    QRCode.toDataURL(qrCode, { width: 200, margin: 2 })
       .then(setQrDataUrl)
       .catch(() => setQrDataUrl(null));
   }, [qrCode]);
@@ -309,8 +312,9 @@ export default function WhatsAppAccountsPage() {
         },
       );
       setNewName("");
+      setShowAddForm(false);
       setSelectedId(response.data.id);
-      setToast(`Created account "${response.data.name}".`);
+      setToast(`Added account "${response.data.name}".`);
       await loadAccounts();
     } catch (err) {
       setError(errorMessage(err, "Failed to create account"));
@@ -326,7 +330,7 @@ export default function WhatsAppAccountsPage() {
     if (
       action === "unlink" &&
       !window.confirm(
-        "Unlink this WhatsApp session? You will need to scan a new QR code.",
+        "Unlink this device? You will need to scan a new QR code or enter a pairing code.",
       )
     ) {
       return;
@@ -338,11 +342,12 @@ export default function WhatsAppAccountsPage() {
         method: "POST",
       });
       await loadAccounts();
-      setToast(`Action "${action}" completed.`);
       if (action === "unlink" || action === "disconnect") {
         setQrCode(null);
         setQrExpiresAt(null);
+        setPairingCode(null);
       }
+      setToast(`Account ${action} requested.`);
     } catch (err) {
       setError(errorMessage(err, `Failed to ${action} account`));
     } finally {
@@ -351,7 +356,7 @@ export default function WhatsAppAccountsPage() {
   };
 
   const handleDelete = async (accountId: string) => {
-    if (!window.confirm("Remove this WhatsApp account and its saved session?")) {
+    if (!window.confirm("Delete this WhatsApp account and its saved session?")) {
       return;
     }
     setError(null);
@@ -361,11 +366,33 @@ export default function WhatsAppAccountsPage() {
         method: "DELETE",
       });
       if (selectedId === accountId) setSelectedId(null);
+      setToast("Account deleted.");
       await loadAccounts();
     } catch (err) {
       setError(errorMessage(err, "Failed to delete account"));
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleGetPairingCode = async (accountId: string) => {
+    if (!pairingPhone.trim()) return;
+    setPairingLoading(true);
+    setError(null);
+    try {
+      const res = await apiRequest<{ data: { pairingCode: string } }>(
+        `/api/whatsapp/accounts/${accountId}/pairing-code`,
+        {
+          method: "POST",
+          body: JSON.stringify({ phoneNumber: pairingPhone.trim() }),
+        },
+      );
+      setPairingCode(res.data.pairingCode);
+      setToast("Pairing code generated.");
+    } catch (err) {
+      setError(errorMessage(err, "Failed to get pairing code"));
+    } finally {
+      setPairingLoading(false);
     }
   };
 
@@ -387,6 +414,7 @@ export default function WhatsAppAccountsPage() {
       );
       setMessages((previous) => upsertMessage(previous, response.data));
       setMessageText("");
+      setToast("Message sent.");
     } catch (err) {
       setError(errorMessage(err, "Failed to send message"));
     } finally {
@@ -394,91 +422,109 @@ export default function WhatsAppAccountsPage() {
     }
   };
 
-  const handleRefreshQr = async (accountId: string) => {
-    setError(null);
-    setBusyId(accountId);
-    try {
-      const res = await apiRequest<{
-        data: { qr: string | null; expiresAt: string | null } | null;
-      }>(`/api/whatsapp/accounts/${accountId}/qr/refresh`, { method: "POST" });
-      setQrCode(res.data?.qr ?? null);
-      setQrExpiresAt(res.data?.expiresAt ?? null);
-      setToast("Requested fresh QR code.");
-      await loadAccounts();
-    } catch (err) {
-      setError(errorMessage(err, "Failed to refresh QR code"));
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   const selected = accounts.find((account) => account.id === selectedId) ?? null;
   const connectedCount = accounts.filter((a) => a.status === "CONNECTED").length;
-  const disconnectedCount = accounts.length - connectedCount;
+  const needsAttentionCount = accounts.length - connectedCount;
   const visibleMessages = activeChat
     ? messages.filter((message) => message.remoteJid === activeChat)
     : messages;
 
   return (
     <AppShell>
-      <div className="space-y-6">
+      <div className="space-y-5 max-w-6xl mx-auto">
+        {/* Top Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h1 className="text-[28px] leading-9 font-bold text-[#F1F5F9]">
-              WhatsApp Accounts (Baileys)
+            <h1 className="text-[26px] leading-8 font-bold text-[#F1F5F9] tracking-tight">
+              WhatsApp accounts
             </h1>
-            <p className="text-[14px] text-[#8996A8] mt-1">
-              Connect and manage multiple independent WhatsApp sessions
+            <p className="text-[13px] text-[#8996A8] mt-1 flex items-center gap-2">
+              <span>Link and manage your business numbers.</span>
+              <span
+                className={`inline-flex items-center gap-1.5 font-medium ${
+                  realtimeConnected ? "text-[#10B981]" : "text-[#8996A8]"
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    realtimeConnected ? "bg-[#10B981]" : "bg-[#8996A8]"
+                  }`}
+                />
+                {realtimeConnected ? "Live updates on" : "Polling fallback"}
+              </span>
             </p>
           </div>
-          <form onSubmit={handleAddAccount} className="flex items-center gap-2">
+
+          <button
+            type="button"
+            onClick={() => setShowAddForm((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#0ea572] text-[#052E22] text-[13px] font-semibold cursor-pointer transition shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            Add account
+          </button>
+        </div>
+
+        {/* Inline Add Account Bar */}
+        {showAddForm && (
+          <form
+            onSubmit={handleAddAccount}
+            className="bg-[#0E141F] border border-white/[0.08] rounded-xl p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-3"
+          >
             <input
               type="text"
+              required
               value={newName}
               onChange={(event) => setNewName(event.target.value)}
-              placeholder="Account label (e.g. Sales Line)"
-              className="px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[13px] text-[#F1F5F9] placeholder:text-[#8996A8]"
+              placeholder="Account name (e.g. Test, Sales Line)"
+              className="flex-1 px-3.5 py-2 rounded-lg bg-[#090D16] border border-white/[0.08] text-[13px] text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
             />
-            <button
-              type="submit"
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#00D6A0] text-[#080C12] text-[13px] font-semibold cursor-pointer disabled:opacity-60"
-            >
-              <Plus className="w-4 h-4" />
-              Add Account
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="submit"
+                disabled={loading}
+                className="px-4 py-2 rounded-lg bg-[#10B981] text-[#052E22] text-[13px] font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {loading ? "Creating..." : "Create account"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAddForm(false)}
+                className="p-2 rounded-lg border border-white/[0.08] text-[#8996A8] hover:text-[#F1F5F9] cursor-pointer"
+                aria-label="Cancel"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </form>
-        </div>
+        )}
 
-        <div className="flex items-center gap-2 text-[12px] text-[#8996A8]">
-          {realtimeConnected ? (
-            <>
-              <Wifi className="w-3.5 h-3.5 text-[#00D6A0]" /> Live updates
-            </>
-          ) : (
-            <>
-              <WifiOff className="w-3.5 h-3.5" /> Polling fallback (15s)
-            </>
-          )}
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="bg-[#111923]/90 border border-white/[0.08] rounded-xl p-4">
-            <p className="text-[11px] uppercase tracking-wide text-[#8996A8]">Total Accounts</p>
-            <p className="text-[22px] font-bold text-[#F1F5F9] mt-1">{accounts.length}</p>
-          </div>
-          <div className="bg-[#111923]/90 border border-white/[0.08] rounded-xl p-4">
-            <p className="text-[11px] uppercase tracking-wide text-[#8996A8]">Connected</p>
-            <p className="text-[22px] font-bold text-[#00D6A0] mt-1">{connectedCount}</p>
-          </div>
-          <div className="bg-[#111923]/90 border border-white/[0.08] rounded-xl p-4">
-            <p className="text-[11px] uppercase tracking-wide text-[#8996A8]">Disconnected</p>
-            <p className="text-[22px] font-bold text-[#F59E0B] mt-1">{disconnectedCount}</p>
-          </div>
-          <div className="bg-[#111923]/90 border border-white/[0.08] rounded-xl p-4">
-            <p className="text-[11px] uppercase tracking-wide text-[#8996A8]">
-              Active Chats / Msgs
+        {/* Unified 4-Cell Stats Bar */}
+        <div className="bg-[#0E141F] border border-white/[0.08] rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.08]">
+          <div className="px-5 py-4">
+            <p className="text-[12px] text-[#8996A8]">Accounts</p>
+            <p className="text-[22px] font-bold text-[#F1F5F9] mt-1">
+              {accounts.length}
             </p>
+          </div>
+          <div className="px-5 py-4">
+            <p className="text-[12px] text-[#8996A8]">Connected</p>
+            <p className="text-[22px] font-bold text-[#F1F5F9] mt-1">
+              {connectedCount}
+            </p>
+          </div>
+          <div className="px-5 py-4">
+            <p className="text-[12px] text-[#8996A8]">Needs attention</p>
+            <p
+              className={`text-[22px] font-bold mt-1 ${
+                needsAttentionCount > 0 ? "text-[#F59E0B]" : "text-[#F1F5F9]"
+              }`}
+            >
+              {needsAttentionCount}
+            </p>
+          </div>
+          <div className="px-5 py-4">
+            <p className="text-[12px] text-[#8996A8]">Chats / messages</p>
             <p className="text-[22px] font-bold text-[#F1F5F9] mt-1">
               {details?.stats.activeChats ?? chats.length} /{" "}
               {details?.stats.totalMessages ?? messages.length}
@@ -486,8 +532,9 @@ export default function WhatsAppAccountsPage() {
           </div>
         </div>
 
+        {/* Toast & Error Banners */}
         {toast && (
-          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[13px] flex items-center justify-between gap-3">
+          <div className="px-4 py-2.5 rounded-xl bg-[#10B981]/10 border border-[#10B981]/30 text-[#10B981] text-[13px] flex items-center justify-between gap-3">
             <span>{toast}</span>
             <button
               type="button"
@@ -500,12 +547,12 @@ export default function WhatsAppAccountsPage() {
         )}
 
         {error && (
-          <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-[13px] flex items-center justify-between gap-3">
+          <div className="px-4 py-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-[13px] flex items-center justify-between gap-3">
             <span>{error}</span>
             {/auth|token|sign in/i.test(error) && (
               <a
                 href="/login"
-                className="px-3 py-1 rounded-lg bg-[#00D6A0] text-[#080C12] font-semibold text-[12px] shrink-0"
+                className="px-3 py-1 rounded-lg bg-[#10B981] text-[#052E22] font-semibold text-[12px] shrink-0"
               >
                 Sign In Now
               </a>
@@ -513,423 +560,474 @@ export default function WhatsAppAccountsPage() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Accounts List */}
-          <div className="lg:col-span-5 space-y-3">
-            {accounts.length === 0 ? (
-              <div className="bg-[#111923]/90 border border-white/[0.08] rounded-2xl p-6 text-[13px] text-[#8996A8]">
-                No WhatsApp accounts yet. Add an account above to generate a QR
-                code.
-              </div>
-            ) : (
-              accounts.map((account) => (
-                <div
-                  key={account.id}
-                  onClick={() => setSelectedId(account.id)}
-                  className={`bg-[#111923]/90 border rounded-2xl p-4 cursor-pointer transition ${
-                    selectedId === account.id
-                      ? "border-[#00D6A0]/50"
-                      : "border-white/[0.08] hover:border-white/20"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <MessageSquare className="w-4 h-4 text-[#00D6A0]" />
-                      <span className="font-semibold text-[#F1F5F9] text-[14px]">
-                        {account.name}
-                      </span>
-                    </div>
-                    <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/[0.06] text-[#00D6A0]">
-                      {account.status}
-                    </span>
-                  </div>
-                  <p className="text-[12px] text-[#8996A8] mt-1 font-mono">
-                    {account.phoneNumber || "Not paired"}
-                  </p>
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={busyId === account.id}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void handleAction(account.id, "connect");
-                      }}
-                      className="px-2.5 py-1 rounded-md bg-[#00D6A0]/15 text-[#00D6A0] text-[12px] font-medium disabled:opacity-50"
-                    >
-                      Connect
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === account.id}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void handleAction(account.id, "reconnect");
-                      }}
-                      className="px-2.5 py-1 rounded-md bg-white/[0.06] text-[#F1F5F9] text-[12px] inline-flex items-center gap-1 disabled:opacity-50"
-                    >
-                      <RefreshCw className="w-3 h-3" /> Reconnect
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === account.id}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void handleAction(account.id, "disconnect");
-                      }}
-                      className="px-2.5 py-1 rounded-md bg-white/[0.06] text-[#8996A8] text-[12px] inline-flex items-center gap-1 disabled:opacity-50"
-                    >
-                      <Unplug className="w-3 h-3" /> Disconnect
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === account.id}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void handleAction(account.id, "unlink");
-                      }}
-                      className="px-2.5 py-1 rounded-md bg-white/[0.06] text-[#F59E0B] text-[12px] inline-flex items-center gap-1 disabled:opacity-50"
-                      title="Discard the saved session and pair again"
-                    >
-                      <Link2Off className="w-3 h-3" /> Unlink
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === account.id}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void handleDelete(account.id);
-                      }}
-                      className="ms-auto p-1 text-red-400 hover:text-red-300 disabled:opacity-50"
-                      title="Remove account"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
+        {/* Main Content */}
+        {!selected ? (
+          <div className="bg-[#0E141F] border border-white/[0.08] rounded-xl p-8 text-center space-y-3">
+            <p className="text-[14px] text-[#F1F5F9] font-medium">
+              No WhatsApp accounts yet
+            </p>
+            <p className="text-[13px] text-[#8996A8]">
+              Click &ldquo;+ Add account&rdquo; above to link your first business
+              number.
+            </p>
           </div>
-
-          {/* Selected Account QR, chats and messaging */}
-          <div className="lg:col-span-7 bg-[#111923]/90 border border-white/[0.08] rounded-2xl p-6 space-y-6">
-            {!selected ? (
-              <p className="text-[14px] text-[#8996A8]">
-                Select a WhatsApp account to view its QR code, chats, and
-                messages.
-              </p>
-            ) : (
-              <>
-                <div className="flex items-center justify-between border-b border-white/[0.08] pb-4">
-                  <div>
-                    <h2 className="text-[18px] font-bold text-[#F1F5F9]">
-                      {selected.name}
-                    </h2>
-                    <p className="text-[12px] font-mono text-[#8996A8]">
-                      Status: {selected.status}
-                    </p>
-                  </div>
-                  {selected.status === "CONNECTED" ? (
-                    <span className="inline-flex items-center gap-1.5 text-[#00D6A0] text-[13px] font-semibold">
-                      <CheckCircle2 className="w-4 h-4" /> Connected
-                    </span>
-                  ) : selected.status === "CONNECTING" ||
-                    selected.status === "RECONNECTING" ? (
-                    <span className="inline-flex items-center gap-1.5 text-[#00B8D9] text-[13px]">
-                      <Loader2 className="w-4 h-4 animate-spin" />{" "}
-                      {selected.status}
-                    </span>
-                  ) : null}
-                </div>
-
-                {selected.status !== "CONNECTED" && (
-                  <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.06] space-y-3">
-                    <div className="text-[13px] font-semibold text-[#F1F5F9]">
-                      Or Link with Phone Number (OTP Pairing Code)
-                    </div>
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="text"
-                        value={pairingPhone}
-                        onChange={(e) => setPairingPhone(e.target.value)}
-                        placeholder="Phone with country code (e.g. 94771234567)"
-                        className="flex-1 px-3 py-2 rounded-lg bg-[#080C12] border border-white/[0.08] text-[13px] text-[#F1F5F9]"
-                      />
-                      <button
-                        type="button"
-                        disabled={pairingLoading || !pairingPhone.trim()}
-                        onClick={async () => {
-                          if (!selectedId || !pairingPhone.trim()) return;
-                          setPairingLoading(true);
-                          setError(null);
-                          try {
-                            const res = await apiRequest<{
-                              data: { pairingCode: string };
-                            }>(`/api/whatsapp/accounts/${selectedId}/pairing-code`, {
-                              method: "POST",
-                              body: JSON.stringify({ phoneNumber: pairingPhone.trim() }),
-                            });
-                            setPairingCode(res.data.pairingCode);
-                          } catch (err) {
-                            setError(errorMessage(err, "Failed to get pairing code"));
-                          } finally {
-                            setPairingLoading(false);
-                          }
-                        }}
-                        className="px-4 py-2 rounded-lg bg-[#00D6A0] text-[#080C12] text-[13px] font-semibold disabled:opacity-50 cursor-pointer"
-                      >
-                        {pairingLoading ? "Generating..." : "Get Pairing Code"}
-                      </button>
-                    </div>
-                    {pairingCode && (
-                      <div className="p-3 rounded-lg bg-[#080C12] border border-[#00D6A0]/30 space-y-1">
-                        <p className="text-[11px] text-[#8996A8]">
-                          WhatsApp → Linked Devices → Link a Device → Link with phone number instead:
-                        </p>
-                        <p className="text-[22px] font-mono font-bold tracking-widest text-[#00D6A0]">
-                          {pairingCode}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {selected.status !== "CONNECTED" && (
-                  <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.06] space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-[13px] font-semibold text-[#F1F5F9]">
-                        <QrCode className="w-4 h-4 text-[#00D6A0]" />
-                        QR Pairing
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {qrSecondsLeft !== null && !qrExpired && (
-                          <span className="inline-flex items-center gap-1 text-[11px] text-[#8996A8]">
-                            <Clock className="w-3 h-3" /> expires in{" "}
-                            {qrSecondsLeft}s
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => void handleRefreshQr(selected.id)}
-                          disabled={busyId === selected.id}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] text-[#F1F5F9] text-[11px] font-medium hover:bg-white/[0.1] cursor-pointer disabled:opacity-50"
-                        >
-                          <RefreshCw className="w-3 h-3" />
-                          Refresh QR
-                        </button>
-                      </div>
-                    </div>
-                    <p className="text-[12px] text-[#8996A8]">
-                      Open WhatsApp on your phone → Settings → Linked Devices → Link a Device, then scan below.
-                    </p>
-                    {qrDataUrl && !qrExpired ? (
-                      <div className="flex flex-col items-center gap-2 p-4 bg-white rounded-xl w-fit">
-                        <img
-                          src={qrDataUrl}
-                          alt="WhatsApp QR Code"
-                          className="w-52 h-52"
-                        />
-                      </div>
-                    ) : qrExpired ? (
-                      <div className="space-y-2">
-                        <p className="text-[12px] text-[#F59E0B]">
-                          This QR code expired. Reconnect to generate a fresh
-                          code.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleAction(selected.id, "reconnect")
-                          }
-                          className="px-3 py-1.5 rounded-lg bg-[#00D6A0] text-[#080C12] text-[12px] font-semibold"
-                        >
-                          Reconnect
-                        </button>
-                      </div>
-                    ) : (
-                      <p className="text-[12px] text-[#8996A8]">
-                        Click Connect to generate a QR code for this account.
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                <div className="bg-[#0B111A] border border-white/[0.08] rounded-xl p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[13px] font-semibold text-[#F1F5F9]">
-                      Account Details & Recent Events
-                    </span>
-                    <span className="text-[11px] text-[#8996A8]">
-                      Inbound: {details?.stats.inboundCount ?? 0} · Outbound:{" "}
-                      {details?.stats.outboundCount ?? 0}
-                    </span>
-                  </div>
-                  <div className="text-[12px] text-[#8996A8] space-y-1">
-                    <p>
-                      Last connected:{" "}
-                      {selected.lastConnectedAt
-                        ? new Date(selected.lastConnectedAt).toLocaleString()
-                        : "Never"}
-                    </p>
-                    {details?.recentEvents.slice(0, 4).map((ev) => (
-                      <div key={ev.id} className="flex justify-between text-[11px]">
-                        <span className="text-[#F1F5F9]">{ev.eventType}</span>
-                        <span>{formatTime(ev.createdAt)}</span>
-                      </div>
+        ) : selected.status === "CONNECTED" ? (
+          /* CONNECTED VIEW (matches Screenshot 3) */
+          <div className="space-y-5">
+            <div className="bg-[#0E141F] border border-white/[0.08] rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-[16px] font-bold text-[#F1F5F9]">
+                  {selected.name}
+                </h2>
+                <p className="text-[13px] text-[#10B981] mt-0.5 flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                  <span>
+                    Connected ·{" "}
+                    {selected.phoneNumber
+                      ? `+${selected.phoneNumber}`
+                      : "Linked device"}
+                  </span>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {accounts.length > 1 && (
+                  <select
+                    aria-label="Switch WhatsApp account"
+                    value={selected.id}
+                    onChange={(e) => setSelectedId(e.target.value)}
+                    className="px-3 py-1.5 rounded-lg bg-[#090D16] border border-white/[0.08] text-[12px] text-[#F1F5F9]"
+                  >
+                    {accounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name} ({acc.status})
+                      </option>
                     ))}
-                  </div>
-                </div>
+                  </select>
+                )}
+                <button
+                  type="button"
+                  disabled={busyId === selected.id}
+                  onClick={() => void handleAction(selected.id, "reconnect")}
+                  className="px-3.5 py-1.5 rounded-lg border border-white/[0.12] bg-white/[0.02] hover:bg-white/[0.06] text-[12px] font-medium text-[#F1F5F9] cursor-pointer disabled:opacity-50"
+                >
+                  Reconnect
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === selected.id}
+                  onClick={() => void handleAction(selected.id, "disconnect")}
+                  className="px-3.5 py-1.5 rounded-lg border border-white/[0.12] bg-white/[0.02] hover:bg-white/[0.06] text-[12px] font-medium text-[#F1F5F9] cursor-pointer disabled:opacity-50"
+                >
+                  Disconnect
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === selected.id}
+                  onClick={() => void handleAction(selected.id, "unlink")}
+                  className="px-3.5 py-1.5 rounded-lg border border-red-500/35 bg-red-500/[0.04] hover:bg-red-500/10 text-[12px] font-medium text-red-400 cursor-pointer disabled:opacity-50"
+                >
+                  Unlink device
+                </button>
+              </div>
+            </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="md:col-span-1 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-[13px] font-semibold text-[#F1F5F9]">
-                        Chats
-                      </h3>
-                      {activeChat && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* Chats Panel */}
+              <div className="lg:col-span-4 bg-[#0E141F] border border-white/[0.08] rounded-xl p-5 flex flex-col min-h-[380px]">
+                <h3 className="text-[14px] font-semibold text-[#F1F5F9] mb-3">
+                  Chats
+                </h3>
+                {chats.length === 0 ? (
+                  <p className="text-[13px] text-[#8996A8]">
+                    No chats yet. New conversations will appear here.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 overflow-y-auto">
+                    {chats.map((chat) => {
+                      const label = jidLabel(chat.remoteJid);
+                      const isActive = activeChat === chat.remoteJid;
+                      return (
                         <button
+                          key={chat.id}
                           type="button"
-                          onClick={() => setActiveChat(null)}
-                          className="text-[11px] text-[#00D6A0]"
+                          onClick={() => {
+                            setActiveChat(chat.remoteJid);
+                            setPhone(label);
+                          }}
+                          className={`w-full text-left px-3 py-2.5 rounded-lg text-[13px] flex items-center justify-between transition cursor-pointer ${
+                            isActive
+                              ? "bg-[#10B981]/15 text-[#F1F5F9] border border-[#10B981]/40"
+                              : "hover:bg-white/[0.04] text-[#CBD5E1]"
+                          }`}
                         >
-                          All
+                          <span className="truncate font-medium">+{label}</span>
+                          {chat.unreadCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-[#10B981] text-[#052E22] text-[11px] font-bold">
+                              {chat.unreadCount}
+                            </span>
+                          )}
                         </button>
-                      )}
-                    </div>
-                    <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-                      {chats.length === 0 ? (
-                        <p className="text-[12px] text-[#8996A8]">
-                          No chats yet.
-                        </p>
-                      ) : (
-                        chats.map((chat) => (
-                          <button
-                            key={chat.id}
-                            type="button"
-                            onClick={() =>
-                              setActiveChat((previous) =>
-                                previous === chat.remoteJid
-                                  ? null
-                                  : chat.remoteJid,
-                              )
-                            }
-                            className={`w-full text-left px-2.5 py-2 rounded-lg border text-[12px] ${
-                              activeChat === chat.remoteJid
-                                ? "border-[#00D6A0]/50 bg-[#00D6A0]/10 text-[#F1F5F9]"
-                                : "border-white/[0.06] bg-white/[0.02] text-[#8996A8]"
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-mono truncate">
-                                {jidLabel(chat.remoteJid)}
-                              </span>
-                              {chat.unreadCount > 0 && (
-                                <span className="px-1.5 rounded-full bg-[#00D6A0] text-[#080C12] text-[10px] font-bold">
-                                  {chat.unreadCount}
-                                </span>
-                              )}
-                            </div>
-                            {chat.lastMessageAt && (
-                              <span className="text-[10px]">
-                                {formatTime(chat.lastMessageAt)}
-                              </span>
-                            )}
-                          </button>
-                        ))
-                      )}
-                    </div>
+                      );
+                    })}
                   </div>
+                )}
+              </div>
 
-                  <div className="md:col-span-2 space-y-2">
-                    <h3 className="text-[13px] font-semibold text-[#F1F5F9]">
-                      {activeChat
-                        ? `Messages with ${jidLabel(activeChat)}`
-                        : "Recent messages"}
-                    </h3>
-                    <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                      {visibleMessages.length === 0 ? (
-                        <p className="text-[12px] text-[#8996A8]">
-                          No messages persisted for this account yet.
-                        </p>
-                      ) : (
-                        visibleMessages.map((message) => (
-                          <div
-                            key={message.id}
-                            className={`p-2.5 rounded-lg border text-[12px] ${
-                              message.direction === "outbound"
-                                ? "border-[#00D6A0]/25 bg-[#00D6A0]/10 text-[#F1F5F9]"
-                                : "border-white/[0.06] bg-white/[0.02] text-[#F1F5F9]"
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2 text-[10px] text-[#8996A8]">
-                              <span className="font-mono">
-                                {message.direction === "outbound"
-                                  ? "You"
-                                  : jidLabel(message.remoteJid)}
-                              </span>
-                              <span>{formatTime(message.timestamp)}</span>
-                            </div>
-                            <p className="mt-1 break-words">
-                              {message.content ??
-                                (message.messageType === "media"
-                                  ? "[media]"
-                                  : "[unsupported message]")}
-                            </p>
-                            {message.direction === "outbound" && (
-                              <span className="mt-1 inline-block text-[10px] uppercase tracking-wide text-[#8996A8]">
-                                {message.status}
-                              </span>
-                            )}
-                          </div>
-                        ))
-                      )}
+              {/* Send a message Panel */}
+              <div className="lg:col-span-8 bg-[#0E141F] border border-white/[0.08] rounded-xl p-5 space-y-4">
+                <h3 className="text-[14px] font-semibold text-[#F1F5F9]">
+                  Send a message
+                </h3>
+
+                <div className="min-h-[170px] max-h-[260px] overflow-y-auto border border-dashed border-white/[0.1] rounded-xl p-4 flex flex-col gap-2 bg-[#090D16]/60">
+                  {visibleMessages.length === 0 ? (
+                    <div className="flex-1 flex items-center justify-center text-[13px] text-[#8996A8]">
+                      No messages yet. Send one to check the connection.
                     </div>
-                  </div>
+                  ) : (
+                    visibleMessages.map((msg) => (
+                      <div
+                        key={msg.id}
+                        className={`max-w-[80%] px-3 py-2 rounded-lg text-[13px] ${
+                          msg.direction === "outbound"
+                            ? "self-end bg-[#10B981]/20 text-[#F1F5F9]"
+                            : "self-start bg-white/[0.06] text-[#E2E8F0]"
+                        }`}
+                      >
+                        <p>{msg.content ?? `[${msg.messageType}]`}</p>
+                        <p className="text-[10px] text-[#8996A8] mt-1">
+                          {formatTime(msg.timestamp)} · {msg.status}
+                        </p>
+                      </div>
+                    ))
+                  )}
                 </div>
 
                 <form onSubmit={handleSend} className="space-y-3">
-                  <h3 className="text-[14px] font-semibold text-[#F1F5F9]">
-                    Send Message
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="recipient-number"
+                      className="block text-[12px] font-medium text-[#CBD5E1]"
+                    >
+                      Recipient number
+                    </label>
                     <input
+                      id="recipient-number"
                       type="text"
                       value={phone}
-                      onChange={(event) => setPhone(event.target.value)}
-                      placeholder="Phone (e.g. 94771234567)"
-                      className="px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[13px] text-[#F1F5F9]"
-                    />
-                    <input
-                      type="text"
-                      value={messageText}
-                      onChange={(event) => setMessageText(event.target.value)}
-                      placeholder="Message text..."
-                      className="sm:col-span-2 px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[13px] text-[#F1F5F9]"
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="94771234567"
+                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#090D16] border border-white/[0.1] text-[13px] text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
                     />
                   </div>
-                  <button
-                    type="submit"
-                    disabled={
-                      sending || selected.status !== "CONNECTED"
-                    }
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#00D6A0] text-[#080C12] text-[13px] font-semibold cursor-pointer disabled:opacity-50"
-                  >
-                    {sending ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Send className="w-4 h-4" />
-                    )}
-                    Send Message
-                  </button>
-                  {selected.status !== "CONNECTED" && (
-                    <p className="text-[11px] text-[#8996A8]">
-                      Connect this account before sending messages.
-                    </p>
-                  )}
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="message-body"
+                      className="block text-[12px] font-medium text-[#CBD5E1]"
+                    >
+                      Message
+                    </label>
+                    <textarea
+                      id="message-body"
+                      rows={3}
+                      value={messageText}
+                      onChange={(e) => setMessageText(e.target.value)}
+                      placeholder="Type your message"
+                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#090D16] border border-white/[0.1] text-[13px] text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-[12px] text-[#8996A8]">
+                      {messageText.length} characters
+                    </span>
+                    <button
+                      type="submit"
+                      disabled={sending || !phone.trim() || !messageText.trim()}
+                      className="px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#0ea572] text-[#052E22] text-[13px] font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {sending ? "Sending..." : "Send message"}
+                    </button>
+                  </div>
                 </form>
-              </>
-            )}
+              </div>
+            </div>
           </div>
-        </div>
+        ) : (
+          /* DISCONNECTED / LINK THIS DEVICE VIEW (matches Screenshots 1 & 2) */
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Left Sidebar: Accounts + Protect your number */}
+            <div className="lg:col-span-3 space-y-4">
+              <div className="space-y-2.5">
+                {accounts.map((account) => {
+                  const isSelected = account.id === selected.id;
+                  const isOnline = account.status === "CONNECTED";
+                  return (
+                    <button
+                      key={account.id}
+                      type="button"
+                      onClick={() => setSelectedId(account.id)}
+                      className={`w-full text-left rounded-xl p-3.5 border transition flex items-center justify-between gap-2 cursor-pointer ${
+                        isSelected
+                          ? "bg-[#10B981]/[0.05] border-[#10B981]/60"
+                          : "bg-[#0E141F] border-white/[0.08] hover:border-white/20"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-8 h-8 rounded-full bg-white/[0.08] text-[#F1F5F9] text-[12px] font-semibold flex items-center justify-center shrink-0">
+                          {account.name.charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-semibold text-[#F1F5F9] truncate">
+                            {account.name}
+                          </p>
+                          <p className="text-[11px] text-[#8996A8] truncate">
+                            {account.phoneNumber
+                              ? `+${account.phoneNumber}`
+                              : "Not paired"}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[11px] font-medium shrink-0 ${
+                          isOnline ? "text-[#10B981]" : "text-[#F59E0B]"
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            isOnline ? "bg-[#10B981]" : "bg-[#F59E0B]"
+                          }`}
+                        />
+                        {isOnline ? "Online" : "Offline"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="bg-[#0E141F] border border-white/[0.08] rounded-xl p-4 space-y-1.5">
+                <h3 className="text-[13px] font-semibold text-[#F1F5F9]">
+                  Protect your number
+                </h3>
+                <p className="text-[12px] leading-5 text-[#8996A8]">
+                  This uses Baileys, an unofficial WhatsApp client. Avoid bulk
+                  or unsolicited messages, which can get a number banned.
+                </p>
+              </div>
+            </div>
+
+            {/* Right Panel: Selected Account + Link this device */}
+            <div className="lg:col-span-9 bg-[#0E141F] border border-white/[0.08] rounded-xl overflow-hidden">
+              {/* Account Header */}
+              <div className="px-6 py-5 border-b border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-[16px] font-bold text-[#F1F5F9]">
+                    {selected.name}
+                  </h2>
+                  <p className="text-[12px] text-[#F59E0B] mt-1 flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
+                    <span>
+                      {selected.status === "DISCONNECTED"
+                        ? "Disconnected"
+                        : selected.status}{" "}
+                      · {formatLastConnected(selected.lastConnectedAt)}
+                    </span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={busyId === selected.id}
+                  onClick={() => void handleDelete(selected.id)}
+                  className="px-3.5 py-1.5 rounded-lg border border-red-500/35 bg-red-500/[0.03] hover:bg-red-500/10 text-[12px] font-medium text-red-400 cursor-pointer disabled:opacity-50 self-start sm:self-auto"
+                >
+                  Delete account
+                </button>
+              </div>
+
+              {/* Link this device */}
+              <div className="p-6 space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <h3 className="text-[15px] font-semibold text-[#F1F5F9]">
+                    Link this device
+                  </h3>
+                  <div className="inline-flex p-1 rounded-lg bg-[#090D16] border border-white/[0.08] self-start sm:self-auto">
+                    <button
+                      type="button"
+                      onClick={() => setLinkMethod("qr")}
+                      className={`px-3 py-1.5 rounded-md text-[12px] font-medium transition cursor-pointer ${
+                        linkMethod === "qr"
+                          ? "bg-white/[0.1] text-[#F1F5F9]"
+                          : "text-[#8996A8] hover:text-[#F1F5F9]"
+                      }`}
+                    >
+                      Scan QR code
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLinkMethod("phone")}
+                      className={`px-3 py-1.5 rounded-md text-[12px] font-medium transition cursor-pointer ${
+                        linkMethod === "phone"
+                          ? "bg-white/[0.1] text-[#F1F5F9]"
+                          : "text-[#8996A8] hover:text-[#F1F5F9]"
+                      }`}
+                    >
+                      Use phone number
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+                  {/* 3-Step Instructions */}
+                  <div className="md:col-span-6 space-y-5 pt-2">
+                    <div className="flex items-start gap-3">
+                      <span className="w-6 h-6 rounded-full border border-[#10B981]/50 text-[#10B981] text-[12px] font-semibold flex items-center justify-center shrink-0">
+                        1
+                      </span>
+                      <div>
+                        <p className="text-[13px] font-semibold text-[#F1F5F9]">
+                          Open WhatsApp on your phone
+                        </p>
+                        <p className="text-[12px] text-[#8996A8] mt-0.5">
+                          Use the number you want to link.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-3">
+                      <span className="w-6 h-6 rounded-full border border-[#10B981]/50 text-[#10B981] text-[12px] font-semibold flex items-center justify-center shrink-0">
+                        2
+                      </span>
+                      <div>
+                        <p className="text-[13px] font-semibold text-[#F1F5F9]">
+                          Go to Linked devices
+                        </p>
+                        <p className="text-[12px] text-[#8996A8] mt-0.5">
+                          Settings, then Linked devices, then Link a device.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-3">
+                      <span className="w-6 h-6 rounded-full border border-[#10B981]/50 text-[#10B981] text-[12px] font-semibold flex items-center justify-center shrink-0">
+                        3
+                      </span>
+                      <div>
+                        <p className="text-[13px] font-semibold text-[#F1F5F9]">
+                          {linkMethod === "qr"
+                            ? "Scan the code"
+                            : "Enter the pairing code"}
+                        </p>
+                        <p className="text-[12px] text-[#8996A8] mt-0.5">
+                          {linkMethod === "qr"
+                            ? "Point your phone camera at the QR code on this screen."
+                            : 'Tap "Link with phone number instead", then type the code.'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Right Action Box */}
+                  <div className="md:col-span-6 bg-[#090D16] border border-white/[0.06] rounded-xl p-6 flex flex-col items-center justify-center min-h-[260px]">
+                    {linkMethod === "qr" ? (
+                      <div className="flex flex-col items-center gap-4 w-full">
+                        {qrDataUrl && !qrExpired ? (
+                          <div className="flex flex-col items-center gap-2">
+                            <div className="p-3 bg-white rounded-xl">
+                              <img
+                                src={qrDataUrl}
+                                alt="WhatsApp QR Code"
+                                className="w-44 h-44"
+                              />
+                            </div>
+                            {qrSecondsLeft !== null && (
+                              <span className="text-[11px] text-[#8996A8]">
+                                Expires in {qrSecondsLeft}s
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="w-44 h-44 rounded-xl border border-dashed border-white/[0.15] flex items-center justify-center text-[12px] text-[#8996A8] text-center px-4">
+                            {busyId === selected.id ? (
+                              <Loader2 className="w-5 h-5 animate-spin text-[#10B981]" />
+                            ) : qrExpired ? (
+                              "QR expired. Generate a fresh code."
+                            ) : (
+                              "QR appears here"
+                            )}
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={busyId === selected.id}
+                          onClick={() =>
+                            void handleAction(
+                              selected.id,
+                              qrCode || qrExpired ? "reconnect" : "connect",
+                            )
+                          }
+                          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#0ea572] text-[#052E22] text-[13px] font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          {qrCode && !qrExpired && (
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          )}
+                          {qrCode && !qrExpired
+                            ? "Refresh QR code"
+                            : "Generate QR code"}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="w-full max-w-xs space-y-3">
+                        <div className="space-y-1.5">
+                          <label
+                            htmlFor="pairing-phone"
+                            className="block text-[12px] font-medium text-[#F1F5F9]"
+                          >
+                            WhatsApp number
+                          </label>
+                          <input
+                            id="pairing-phone"
+                            type="text"
+                            value={pairingPhone}
+                            onChange={(e) => setPairingPhone(e.target.value)}
+                            placeholder="94771234567"
+                            className="w-full px-3.5 py-2.5 rounded-lg bg-[#0E141F] border border-white/[0.1] text-[13px] text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
+                          />
+                          <p className="text-[11px] text-[#8996A8]">
+                            Include country code, without + or spaces.
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={pairingLoading || !pairingPhone.trim()}
+                          onClick={() => void handleGetPairingCode(selected.id)}
+                          className="w-full py-2.5 rounded-lg bg-[#10B981] hover:bg-[#0ea572] text-[#052E22] text-[13px] font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          {pairingLoading
+                            ? "Generating..."
+                            : "Get pairing code"}
+                        </button>
+
+                        {pairingCode && (
+                          <div className="p-3 rounded-lg bg-[#0E141F] border border-[#10B981]/40 text-center">
+                            <p className="text-[11px] text-[#8996A8]">
+                              Enter this code on your phone
+                            </p>
+                            <p className="text-[20px] font-bold tracking-widest text-[#10B981] mt-1">
+                              {pairingCode}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </AppShell>
   );
