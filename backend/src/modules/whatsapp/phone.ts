@@ -19,8 +19,16 @@ export function normalizePhoneDigits(raw: string): string {
   // Sri Lankan local format: 10 digits starting with 0 (e.g. 0771234567)
   if (digits.length === 10 && digits.startsWith("0")) {
     digits = `94${digits.slice(1)}`;
+  } else if (digits.length === 9 && digits.startsWith("7")) {
+    digits = `94${digits}`;
   }
   return digits;
+}
+
+export function formatE164Phone(raw: string): string {
+  const digits = normalizePhoneDigits(raw);
+  if (digits.length < 7 || digits.length > 15) return "";
+  return `+${digits}`;
 }
 
 export function phonesMatch(a: string, b: string): boolean {

@@ -164,4 +164,23 @@ describe("WhatsAppRepository (memory)", () => {
       }),
     );
   });
+
+  it("unifies @lid and phone JIDs into a single chat without duplicates", async () => {
+    const repo = new WhatsAppRepository();
+    await repo.createAccount(account("dedupe-acc"));
+
+    const lidChat = await repo.touchChat("dedupe-acc", "200179969994877@lid", {
+      resolvedPhone: "94765655026",
+      lidJid: "200179969994877@lid",
+      chatName: "Mr Blvck",
+      unreadDelta: 1,
+    });
+    const phoneChat = await repo.touchChat("dedupe-acc", "94765655026@s.whatsapp.net", {
+      lastMessageId: "out-1",
+      lastMessageAt: "2026-01-01T00:00:10Z",
+    });
+
+    expect(phoneChat.id).toBe(lidChat.id);
+    expect((await repo.listChats("dedupe-acc", OWNER)).length).toBe(1);
+  });
 });

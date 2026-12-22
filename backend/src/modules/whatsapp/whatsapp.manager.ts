@@ -17,6 +17,7 @@ import {
   type ChatListOptions,
   type MessageListOptions,
 } from "./whatsapp.repository";
+import { normalizePhoneDigits } from "./phone";
 import {
   formatPhoneDisplay,
   parseBaileysMessage,
@@ -86,7 +87,13 @@ function phoneFromJid(jid: string): string {
 }
 
 function toJid(to: string): string {
-  return to.includes("@") ? to : `${to.replace(/\D/g, "")}@s.whatsapp.net`;
+  if (to.includes("@")) {
+    if (to.endsWith("@g.us") || to.endsWith("@lid")) return to;
+    const digits = normalizePhoneDigits(to);
+    return digits ? `${digits}@s.whatsapp.net` : to;
+  }
+  const digits = normalizePhoneDigits(to);
+  return `${digits || to.replace(/\D/g, "")}@s.whatsapp.net`;
 }
 
 function timestampOf(message: IncomingMessageShape): string {
@@ -1117,11 +1124,16 @@ export class WhatsAppManager extends EventEmitter {
             ? message.pushName.trim()
             : null;
 
+        const effectiveJid =
+          !identity.isGroup && identity.resolvedPhone
+            ? `${normalizePhoneDigits(identity.resolvedPhone)}@s.whatsapp.net`
+            : remoteJid;
+
         const record: WhatsAppMessageRecord = {
           id: randomUUID(),
           accountId: runtime.account.id,
           contactId: identity.contactId,
-          remoteJid,
+          remoteJid: effectiveJid,
           messageId,
           direction: "inbound",
           messageType: parsed.type,
@@ -1142,7 +1154,7 @@ export class WhatsAppManager extends EventEmitter {
 
         const chat = await whatsappRepository.touchChat(
           runtime.account.id,
-          remoteJid,
+          effectiveJid,
           {
             lastMessageId: messageId,
             lastMessageAt: timestamp,

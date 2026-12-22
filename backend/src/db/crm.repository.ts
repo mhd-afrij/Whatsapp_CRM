@@ -12,6 +12,7 @@ import type {
   ThreadMessage,
 } from "@whatsapp-crm/shared";
 
+import { formatE164Phone, phonesMatch } from "../modules/whatsapp/phone";
 import {
   getSupabaseAdminClient,
   isSupabaseAdminConfigured,
@@ -217,14 +218,22 @@ class CrmRepository {
     companySize: string;
     contractValue: string;
   }): Promise<CrmContact> {
+    const normalizedPhone = formatE164Phone(input.phone) || input.phone.trim();
+    const existing = (await this.listContacts()).find((c) =>
+      phonesMatch(c.phone, normalizedPhone),
+    );
+    if (existing) {
+      return existing;
+    }
+
     const contact: CrmContact = {
       id: randomUUID(),
       name: input.name,
       initials: makeInitials(input.name),
       role: input.role,
       company: input.company,
-      phone: input.phone,
-      whatsappId: `wa.me/${input.phone.replace(/\D/g, "")}`,
+      phone: normalizedPhone,
+      whatsappId: `wa.me/${normalizedPhone.replace(/\D/g, "")}`,
       email: input.email,
       location: input.location,
       tags: input.tags,

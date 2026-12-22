@@ -506,11 +506,17 @@ export default function InboxPage() {
               accountStatus: account.status,
               remoteJid: payload.message.remoteJid,
               isGroup: payload.message.remoteJid.endsWith("@g.us"),
-              resolvedPhone: formatPhone(payload.message.remoteJid.split("@")[0]) || null,
+              resolvedPhone:
+                !payload.message.remoteJid.endsWith("@lid") &&
+                !payload.message.remoteJid.endsWith("@g.us")
+                  ? formatPhone(payload.message.remoteJid.split("@")[0]) || null
+                  : null,
               contactId: null,
               name:
-                formatPhone(payload.message.remoteJid.split("@")[0]) ||
-                "Unknown contact",
+                (!payload.message.remoteJid.endsWith("@lid") &&
+                !payload.message.remoteJid.endsWith("@g.us")
+                  ? formatPhone(payload.message.remoteJid.split("@")[0])
+                  : null) || "Unknown contact",
               initials: "WA",
               email: "",
               location: "",

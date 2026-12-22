@@ -3,7 +3,7 @@ import { env } from "../../config/env";
 import { getSupabaseAdminClient, isSupabaseAdminConfigured } from "../../config/supabase";
 import { crmRepository } from "../../db/crm.repository";
 import { AppError } from "../auth/errors";
-import { phonesMatch } from "./phone";
+import { normalizePhoneDigits, phonesMatch } from "./phone";
 import type {
   WhatsAppAccountRecord,
   WhatsAppChatNoteRecord,
@@ -513,13 +513,45 @@ export class WhatsAppRepository {
       lidJid?: string | null;
     },
   ): Promise<WhatsAppChatRecord> {
+    const normPhone = updates.resolvedPhone
+      ? normalizePhoneDigits(updates.resolvedPhone)
+      : !remoteJid.endsWith("@lid") && !remoteJid.endsWith("@g.us")
+        ? normalizePhoneDigits(remoteJid)
+        : "";
+    const canonicalJid =
+      normPhone && !remoteJid.endsWith("@g.us")
+        ? `${normPhone}@s.whatsapp.net`
+        : remoteJid;
+
     const list = this.memChats.get(accountId) || [];
-    let chat = list.find((c) => c.remoteJid === remoteJid);
+    let chat = list.find(
+      (c) =>
+        c.remoteJid === remoteJid ||
+        c.remoteJid === canonicalJid ||
+        (normPhone && c.resolvedPhone && normalizePhoneDigits(c.resolvedPhone) === normPhone) ||
+        (updates.lidJid && c.lidJid === updates.lidJid),
+    );
+    const supabase = this.db();
+    if (!chat && supabase) {
+      const existingList = await this.listChats(accountId, undefined, { limit: 500 });
+      chat = existingList.find(
+        (c) =>
+          c.remoteJid === remoteJid ||
+          c.remoteJid === canonicalJid ||
+          (normPhone &&
+            c.resolvedPhone &&
+            normalizePhoneDigits(c.resolvedPhone) === normPhone) ||
+          (updates.lidJid && c.lidJid === updates.lidJid),
+      );
+      if (chat) list.push(chat);
+    }
+
+    const effectiveJid = chat ? chat.remoteJid : canonicalJid;
     if (!chat) {
       chat = {
         id: randomUUID(),
         accountId,
-        remoteJid,
+        remoteJid: effectiveJid,
         contactId: updates.contactId ?? null,
         lastMessageId: updates.lastMessageId ?? null,
         lastMessageAt: updates.lastMessageAt ?? null,
@@ -534,13 +566,13 @@ export class WhatsAppRepository {
     if (updates.chatName !== undefined) chat.chatName = updates.chatName;
     if (updates.isGroup !== undefined) chat.isGroup = updates.isGroup;
     if (updates.resolvedPhone !== undefined) chat.resolvedPhone = updates.resolvedPhone;
+    else if (normPhone && !chat.resolvedPhone) chat.resolvedPhone = normPhone;
     if (updates.lidJid !== undefined) chat.lidJid = updates.lidJid;
     if (updates.resetUnread) chat.unreadCount = 0;
     else if (updates.unreadDelta !== undefined) {
       chat.unreadCount = Math.max(0, chat.unreadCount + updates.unreadDelta);
     } else if (updates.incrementUnread) chat.unreadCount += 1;
 
-    const supabase = this.db();
     if (supabase) {
       const organizationId =
         chat.organizationId ??
@@ -552,7 +584,7 @@ export class WhatsAppRepository {
             id: chat.id,
             organization_id: organizationId,
             account_id: accountId,
-            remote_jid: remoteJid,
+            remote_jid: effectiveJid,
             contact_id: chat.contactId,
             last_message_id: chat.lastMessageId,
             last_message_at: chat.lastMessageAt,
