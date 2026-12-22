@@ -306,6 +306,10 @@ export default function SharedInboxPage() {
         ),
       );
       setDraft("");
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : "Failed to send message",
+      );
     } finally {
       setSending(false);
     }

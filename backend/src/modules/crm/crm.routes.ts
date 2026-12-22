@@ -1,9 +1,19 @@
+import { randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
-import { crmService } from "./crm.service";
+import {
+  createContactSchema,
+  createMessageSchema,
+  createTagSchema,
+  createTaskSchema,
+  updateTaskSchema,
+} from "@whatsapp-crm/shared";
+import { z } from "zod";
+import { crmRepository } from "../../db/crm.repository";
+import { apiRateLimiter } from "../../middleware/rate-limit";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
 import { getErrorDetails } from "../auth/errors";
-import { z } from "zod";
-import { apiRateLimiter } from "../../middleware/rate-limit";
+import { whatsappManager } from "../whatsapp/whatsapp.manager";
+import { crmService } from "./crm.service";
 
 const crmRouter = Router();
 crmRouter.use(apiRateLimiter);
@@ -92,7 +102,7 @@ crmRouter.get(
         owner as string,
         cursor as string,
       );
-      response.json({ data: leads });
+      response.json({ items: leads, data: leads });
     } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to fetch leads" },
@@ -141,7 +151,7 @@ crmRouter.post(
         result.data.owner,
         result.data.conversationId ?? "",
       );
-      response.status(201).json({ data: lead });
+      response.status(201).json({ item: lead, data: lead });
     } catch (err) {
       const error = getErrorDetails(err);
       response.status(error.status).json({
@@ -164,7 +174,7 @@ crmRouter.patch(
 
     try {
       const updated = await crmService.updateLead(String(id), updates, userId!, role!);
-      response.json({ data: updated });
+      response.json({ item: updated, data: updated });
     } catch (err) {
       const error = getErrorDetails(err);
       response.status(error.status).json({
@@ -294,6 +304,487 @@ crmRouter.post(
       });
     }
   }
+);
+
+// GET /api/v1/overview - real CRM dashboard overview
+crmRouter.get(
+  "/overview",
+  requireAuth,
+  requirePermission("crm.lead.view"),
+  async (_request: Request, response: Response) => {
+    const overview = await crmRepository.getOverview();
+    response.json(overview);
+  },
+);
+
+// GET /api/v1/contacts - list contacts with search & pagination
+crmRouter.get(
+  "/contacts",
+  requireAuth,
+  requirePermission("crm.contact.view"),
+  async (request: Request, response: Response) => {
+    const q =
+      typeof request.query.q === "string"
+        ? request.query.q.trim().toLowerCase()
+        : "";
+    const limit = Math.min(
+      Math.max(Number(request.query.limit) || 100, 1),
+      500,
+    );
+    const offset = Math.max(Number(request.query.offset) || 0, 0);
+
+    let items = await crmRepository.listContacts();
+    if (q) {
+      items = items.filter(
+        (c) =>
+          c.name.toLowerCase().includes(q) ||
+          c.phone.toLowerCase().includes(q) ||
+          c.email.toLowerCase().includes(q) ||
+          c.company.toLowerCase().includes(q),
+      );
+    }
+    const total = items.length;
+    const paged = items.slice(offset, offset + limit);
+    response.json({ items: paged, data: paged, total });
+  },
+);
+
+// POST /api/v1/contacts - create contact
+crmRouter.post(
+  "/contacts",
+  requireAuth,
+  requirePermission("crm.contact.manage"),
+  async (request: Request, response: Response) => {
+    const parsed = createContactSchema.safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({
+        error: {
+          code: "validation_error",
+          message: parsed.error.issues[0]?.message ?? "Invalid contact payload",
+        },
+      });
+      return;
+    }
+
+    const item = await crmRepository.createContact(parsed.data);
+    response.status(201).json({ item, data: item });
+  },
+);
+
+// DELETE /api/v1/contacts/:id - delete contact if not linked to active conversations
+crmRouter.delete(
+  "/contacts/:id",
+  requireAuth,
+  requirePermission("crm.contact.manage"),
+  async (request: Request, response: Response) => {
+    const id = String(request.params.id);
+    const conversations = await crmRepository.listConversations();
+    if (conversations.some((c) => c.contactId === id)) {
+      response.status(409).json({
+        error: {
+          code: "contact_in_use",
+          message: "Cannot delete contact linked to existing conversations",
+        },
+      });
+      return;
+    }
+
+    const deleted = await crmRepository.deleteContact(id);
+    if (!deleted) {
+      response.status(404).json({
+        error: { code: "not_found", message: "Contact not found" },
+      });
+      return;
+    }
+    response.json({ deleted: true });
+  },
+);
+
+// GET /api/v1/tasks - list tasks with filtering & pagination
+crmRouter.get(
+  "/tasks",
+  requireAuth,
+  requirePermission("collab.tasks.view"),
+  async (request: Request, response: Response) => {
+    const completedParam = request.query.completed;
+    const priorityParam =
+      typeof request.query.priority === "string"
+        ? request.query.priority
+        : undefined;
+    const limit = Math.min(
+      Math.max(Number(request.query.limit) || 100, 1),
+      500,
+    );
+    const offset = Math.max(Number(request.query.offset) || 0, 0);
+
+    let items = await crmRepository.listTasks();
+    if (completedParam === "true" || completedParam === "false") {
+      const wantCompleted = completedParam === "true";
+      items = items.filter((t) => t.completed === wantCompleted);
+    }
+    if (priorityParam) {
+      items = items.filter((t) => t.priority === priorityParam);
+    }
+    const total = items.length;
+    const paged = items.slice(offset, offset + limit);
+    response.json({ items: paged, data: paged, total });
+  },
+);
+
+// POST /api/v1/tasks - create task
+crmRouter.post(
+  "/tasks",
+  requireAuth,
+  requirePermission("collab.tasks.manage"),
+  async (request: Request, response: Response) => {
+    const parsed = createTaskSchema.safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({
+        error: {
+          code: "validation_error",
+          message: parsed.error.issues[0]?.message ?? "Invalid task payload",
+        },
+      });
+      return;
+    }
+
+    const item = await crmRepository.createTask(parsed.data);
+    response.status(201).json({ item, data: item });
+  },
+);
+
+// PATCH /api/v1/tasks/:id - update task
+crmRouter.patch(
+  "/tasks/:id",
+  requireAuth,
+  requirePermission("collab.tasks.manage"),
+  async (request: Request, response: Response) => {
+    const parsed = updateTaskSchema.safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({
+        error: {
+          code: "validation_error",
+          message: parsed.error.issues[0]?.message ?? "Invalid task update",
+        },
+      });
+      return;
+    }
+
+    const item = await crmRepository.updateTask(String(request.params.id), {
+      ...(parsed.data.completed !== undefined
+        ? { completed: parsed.data.completed }
+        : {}),
+      ...(parsed.data.priority !== undefined
+        ? { priority: parsed.data.priority }
+        : {}),
+    });
+    if (!item) {
+      response.status(404).json({
+        error: { code: "not_found", message: "Task not found" },
+      });
+      return;
+    }
+    response.json({ item, data: item });
+  },
+);
+
+// GET /api/v1/tags - list tags
+crmRouter.get(
+  "/tags",
+  requireAuth,
+  requirePermission("collab.tags.view"),
+  async (_request: Request, response: Response) => {
+    const items = await crmRepository.listTags();
+    response.json({ items, data: items });
+  },
+);
+
+// POST /api/v1/tags - create tag (prevents duplicates)
+crmRouter.post(
+  "/tags",
+  requireAuth,
+  requirePermission("collab.tags.manage"),
+  async (request: Request, response: Response) => {
+    const parsed = createTagSchema.safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({
+        error: {
+          code: "validation_error",
+          message: parsed.error.issues[0]?.message ?? "Invalid tag payload",
+        },
+      });
+      return;
+    }
+
+    const existing = await crmRepository.listTags();
+    if (
+      existing.some(
+        (t) => t.name.toLowerCase() === parsed.data.name.trim().toLowerCase(),
+      )
+    ) {
+      response.status(409).json({
+        error: { code: "tag_exists", message: "Tag already exists" },
+      });
+      return;
+    }
+
+    const item = await crmRepository.createTag(parsed.data);
+    response.status(201).json({ item, data: item });
+  },
+);
+
+// DELETE /api/v1/tags/:id - delete tag
+crmRouter.delete(
+  "/tags/:id",
+  requireAuth,
+  requirePermission("collab.tags.manage"),
+  async (request: Request, response: Response) => {
+    const deleted = await crmRepository.deleteTag(String(request.params.id));
+    if (!deleted) {
+      response.status(404).json({
+        error: { code: "not_found", message: "Tag not found" },
+      });
+      return;
+    }
+    response.json({ deleted: true });
+  },
+);
+
+// GET /api/v1/segments - list segments
+crmRouter.get(
+  "/segments",
+  requireAuth,
+  requirePermission("collab.tags.view"),
+  async (_request: Request, response: Response) => {
+    const items = await crmRepository.listSegments();
+    response.json({ items, data: items });
+  },
+);
+
+// DELETE /api/v1/segments/:id - delete segment
+crmRouter.delete(
+  "/segments/:id",
+  requireAuth,
+  requirePermission("collab.tags.manage"),
+  async (request: Request, response: Response) => {
+    const deleted = await crmRepository.deleteSegment(String(request.params.id));
+    if (!deleted) {
+      response.status(404).json({
+        error: { code: "not_found", message: "Segment not found" },
+      });
+      return;
+    }
+    response.json({ deleted: true });
+  },
+);
+
+// GET /api/v1/analytics - real metrics computed from CRM records
+crmRouter.get(
+  "/analytics",
+  requireAuth,
+  requirePermission("crm.lead.view"),
+  async (request: Request, response: Response) => {
+    const range =
+      typeof request.query.range === "string" ? request.query.range : "7d";
+    const [conversations, leads, tags] = await Promise.all([
+      crmRepository.listConversations(),
+      crmRepository.listLeads(),
+      crmRepository.listTags(),
+    ]);
+
+    const totalConversations = conversations.length;
+    const closedCount = conversations.filter(
+      (c) => c.inboxStatus === "Closed",
+    ).length;
+    const resolutionRate =
+      totalConversations > 0
+        ? `${((closedCount / totalConversations) * 100).toFixed(1)}%`
+        : "0.0%";
+
+    const pipelineTotal = leads.reduce((sum, lead) => {
+      const numeric = Number(lead.value.replace(/[^0-9.]/g, ""));
+      return sum + (Number.isFinite(numeric) ? numeric : 0);
+    }, 0);
+
+    const byAgent = new Map<string, number>();
+    for (const conv of conversations) {
+      const agent = conv.assignedTo || "Unassigned";
+      byAgent.set(agent, (byAgent.get(agent) ?? 0) + 1);
+    }
+
+    const totalTagCount = tags.reduce((s, t) => s + t.conversations, 0);
+    const tagBreakdown = tags.map((t) => ({
+      label: t.name,
+      count: t.conversations,
+      percent:
+        totalTagCount > 0
+          ? Math.round((t.conversations / totalTagCount) * 100)
+          : 0,
+    }));
+
+    response.json({
+      range,
+      totalConversations,
+      avgResponseTime: "—",
+      resolutionRate,
+      pipelineValue: `$${pipelineTotal.toLocaleString("en-US")}`,
+      agentPerformance: [...byAgent.entries()].map(([name, resolved]) => ({
+        name,
+        role: "Agent",
+        resolved,
+        avgResponse: "—",
+        slaScore: "—",
+      })),
+      tagBreakdown,
+    });
+  },
+);
+
+// POST /api/v1/conversations/:id/messages - send message or private note
+crmRouter.post(
+  "/conversations/:id/messages",
+  requireAuth,
+  requirePermission("inbox.view_assigned"),
+  async (request: Request, response: Response) => {
+    const parsed = createMessageSchema.safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({
+        error: {
+          code: "validation_error",
+          message: parsed.error.issues[0]?.message ?? "Invalid message payload",
+        },
+      });
+      return;
+    }
+
+    const conversationId = String(request.params.id);
+    const userId = request.auth!.user.id;
+    const authorName = request.auth!.user.name;
+
+    if (conversationId.startsWith("wa:")) {
+      const jid = conversationId.slice(3);
+      if (!jid) {
+        response.status(400).json({
+          error: { code: "bad_request", message: "Invalid WhatsApp thread ID" },
+        });
+        return;
+      }
+
+      if (parsed.data.kind === "note") {
+        const note = {
+          id: randomUUID(),
+          kind: "note" as const,
+          text: parsed.data.text,
+          author: authorName,
+          time: "Just now",
+        };
+        response.status(201).json({ item: note, data: note });
+        return;
+      }
+
+      const accounts = await whatsappManager.listAccountsForUser(userId);
+      const connected = accounts.find((a) => a.status === "CONNECTED");
+      if (!connected) {
+        response.status(409).json({
+          error: {
+            code: "not_connected",
+            message: "No connected WhatsApp account for current user",
+          },
+        });
+        return;
+      }
+
+      const sent = await whatsappManager.sendTextMessage(
+        connected.id,
+        userId,
+        jid,
+        parsed.data.text,
+      );
+      const item = {
+        id: sent.id,
+        kind: "outgoing" as const,
+        text: sent.content ?? parsed.data.text,
+        time: "Just now",
+      };
+      response.status(201).json({ item, data: item });
+      return;
+    }
+
+    const item = await crmRepository.addMessage(conversationId, {
+      kind: parsed.data.kind,
+      text: parsed.data.text,
+      author: authorName,
+    });
+    if (!item) {
+      response.status(404).json({
+        error: { code: "not_found", message: "Conversation not found" },
+      });
+      return;
+    }
+    response.status(201).json({ item, data: item });
+  },
+);
+
+async function handleClaimConversation(request: Request, response: Response) {
+  const conversationId = String(request.params.id);
+  const agentName =
+    typeof request.body?.agentName === "string" && request.body.agentName.trim()
+      ? request.body.agentName.trim()
+      : request.auth!.user.name;
+
+  if (conversationId.startsWith("wa:")) {
+    const phone = conversationId.slice(3).replace(/:\d+@.*|@.*/, "");
+    const item = {
+      id: conversationId,
+      contactId: phone,
+      name: phone,
+      initials: phone.slice(-2).toUpperCase() || "WA",
+      role: "Customer",
+      phone,
+      email: "",
+      location: "WhatsApp",
+      company: "WhatsApp",
+      lastMessage: "",
+      time: "Just now",
+      unread: 0,
+      status: "online" as const,
+      inboxStatus: "Open" as const,
+      assignedTo: agentName,
+      tags: ["WhatsApp"],
+      dealSize: "$0",
+      probability: "0%",
+      stage: "Active",
+      messages: [],
+    };
+    response.json({ item, data: item });
+    return;
+  }
+
+  const claimed = await crmRepository.claimConversation(
+    conversationId,
+    agentName,
+  );
+  if (!claimed) {
+    response.status(404).json({
+      error: { code: "not_found", message: "Conversation not found" },
+    });
+    return;
+  }
+  response.json({ item: claimed, data: claimed });
+}
+
+crmRouter.patch(
+  "/conversations/:id/claim",
+  requireAuth,
+  requirePermission("inbox.claim"),
+  handleClaimConversation,
+);
+
+crmRouter.post(
+  "/conversations/:id/claim",
+  requireAuth,
+  requirePermission("inbox.claim"),
+  handleClaimConversation,
 );
 
 export { crmRouter };

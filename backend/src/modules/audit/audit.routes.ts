@@ -30,7 +30,7 @@ auditRouter.get(
         dateTo: dateTo as string,
         cursor: cursor as string,
       });
-      response.json({ data: logs });
+      response.json({ items: logs, data: logs });
     } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to fetch audit logs" },

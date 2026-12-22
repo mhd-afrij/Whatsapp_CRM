@@ -12,7 +12,9 @@ import { env } from "./config/env";
 import { csrfProtection } from "./middleware/csrf";
 import { AppError } from "./modules/auth/errors";
 import { authRouter } from "./modules/auth/auth.routes";
+import { auditRouter } from "./modules/audit/audit.routes";
 import { crmRouter } from "./modules/crm/crm.routes";
+import { settingsRouter } from "./modules/settings/settings.routes";
 import { whatsappMultiRouter } from "./modules/whatsapp/whatsapp-multi.routes";
 import {
   healthRouter,
@@ -38,6 +40,8 @@ export function createApp() {
   app.use("/health", livenessRouter);
   app.use("/api/v1/health", healthRouter);
   app.use("/api/v1/auth", authRouter);
+  app.use("/api/v1/audit-logs", auditRouter);
+  app.use("/api/v1/settings", settingsRouter);
   app.use("/api/v1", crmRouter);
   app.use("/api/whatsapp", whatsappMultiRouter);
 
