@@ -431,7 +431,7 @@ export default function WhatsAppAccountsPage() {
 
   return (
     <AppShell>
-      <div className="space-y-5 max-w-6xl mx-auto">
+      <div className="space-y-5 w-full">
         {/* Top Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
