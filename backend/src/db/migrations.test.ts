@@ -80,6 +80,21 @@ describe("Supabase multi-tenant migrations", () => {
     expect(migration003).not.toMatch(/on public\.whatsapp_sessions\s+for/i);
     expect(migration003).toMatch(/to service_role;/i);
   });
+
+  it("defines additive workspace_settings migration with org FK, RLS, and service_role grants", () => {
+    const migration004 = readFileSync(
+      join(MIGRATIONS_DIR, "004_workspace_settings.sql"),
+      "utf8",
+    );
+    expect(migration004).not.toMatch(/\bdrop\s+table\b/i);
+    expect(migration004).toMatch(/create table if not exists public\.workspace_settings/i);
+    expect(migration004).toMatch(
+      /organization_id uuid primary key references public\.organizations\(id\) on delete cascade/i,
+    );
+    expect(migration004).toMatch(/alter table public\.workspace_settings enable row level security/i);
+    expect(migration004).toMatch(/workspace_settings_org_isolation/i);
+    expect(migration004).toMatch(/to service_role;/i);
+  });
 });
 
 describe("RBAC centralized permission matrix", () => {
