@@ -9,6 +9,7 @@ export type WhatsAppConnectionStatus =
 
 export interface WhatsAppAccountRecord {
   id: string;
+  organizationId?: string;
   userId: string;
   name: string;
   phoneNumber: string | null;
@@ -21,6 +22,7 @@ export interface WhatsAppAccountRecord {
 
 export interface WhatsAppMessageRecord {
   id: string;
+  organizationId?: string;
   accountId: string;
   contactId: string | null;
   remoteJid: string;
@@ -35,6 +37,7 @@ export interface WhatsAppMessageRecord {
 
 export interface WhatsAppChatRecord {
   id: string;
+  organizationId?: string;
   accountId: string;
   remoteJid: string;
   contactId: string | null;

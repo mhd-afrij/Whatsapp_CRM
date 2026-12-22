@@ -52,6 +52,8 @@ export interface ChatListOptions {
   offset?: number;
 }
 
+export const DEFAULT_ORGANIZATION_ID = "00000000-0000-4000-8000-000000000100";
+
 export class WhatsAppRepository {
   private memAccounts = new Map<string, WhatsAppAccountRecord>();
   private memSessions = new Map<string, WhatsAppSessionRow>();
@@ -116,23 +118,49 @@ export class WhatsAppRepository {
     return Array.from(this.memAccounts.values());
   }
 
-  async createAccount(account: WhatsAppAccountRecord): Promise<WhatsAppAccountRecord> {
-    this.memAccounts.set(account.id, account);
+  private async resolveOrganizationIdForAccount(
+    accountId: string,
+    fallback = DEFAULT_ORGANIZATION_ID,
+  ): Promise<string> {
+    const cached = this.memAccounts.get(accountId)?.organizationId;
+    if (cached) return cached;
     const supabase = this.db();
     if (supabase) {
-      await supabase.from("whatsapp_accounts").upsert({
-        id: account.id,
-        user_id: account.userId,
-        name: account.name,
-        phone_number: account.phoneNumber,
-        status: account.status,
-        is_default: account.isDefault,
-        last_connected_at: account.lastConnectedAt,
-        created_at: account.createdAt,
-        updated_at: account.updatedAt,
-      });
+      const { data } = await supabase
+        .from("whatsapp_accounts")
+        .select("organization_id")
+        .eq("id", accountId)
+        .maybeSingle();
+      if (data?.organization_id) {
+        return String(data.organization_id);
+      }
     }
-    return account;
+    return fallback;
+  }
+
+  async createAccount(account: WhatsAppAccountRecord): Promise<WhatsAppAccountRecord> {
+    const organizationId = account.organizationId ?? DEFAULT_ORGANIZATION_ID;
+    const record: WhatsAppAccountRecord = { ...account, organizationId };
+    const supabase = this.db();
+    if (supabase) {
+      const { error } = await supabase.from("whatsapp_accounts").upsert({
+        id: record.id,
+        organization_id: organizationId,
+        user_id: record.userId,
+        name: record.name,
+        phone_number: record.phoneNumber,
+        status: record.status,
+        is_default: record.isDefault,
+        last_connected_at: record.lastConnectedAt,
+        created_at: record.createdAt,
+        updated_at: record.updatedAt,
+      });
+      if (error) {
+        throw new AppError(500, "db_error", "Failed to persist WhatsApp account");
+      }
+    }
+    this.memAccounts.set(record.id, record);
+    return record;
   }
 
   async findAccount(accountId: string, userId: string): Promise<WhatsAppAccountRecord | null> {
@@ -255,9 +283,13 @@ export class WhatsAppRepository {
     this.memMessages.set(msg.accountId, list);
     const supabase = this.db();
     if (supabase) {
-      await supabase.from("whatsapp_messages").upsert(
+      const organizationId =
+        msg.organizationId ??
+        (await this.resolveOrganizationIdForAccount(msg.accountId));
+      const { error } = await supabase.from("whatsapp_messages").upsert(
         {
           id: msg.id,
+          organization_id: organizationId,
           account_id: msg.accountId,
           contact_id: msg.contactId,
           remote_jid: msg.remoteJid,
@@ -271,6 +303,9 @@ export class WhatsAppRepository {
         },
         { onConflict: "account_id,message_id" },
       );
+      if (error) {
+        throw new AppError(500, "db_error", "Failed to persist WhatsApp message");
+      }
     }
     return true;
   }
@@ -379,11 +414,15 @@ export class WhatsAppRepository {
 
     const supabase = this.db();
     if (supabase) {
+      const organizationId =
+        chat.organizationId ??
+        (await this.resolveOrganizationIdForAccount(accountId));
       const { data, error } = await supabase
         .from("whatsapp_chats")
         .upsert(
           {
             id: chat.id,
+            organization_id: organizationId,
             account_id: accountId,
             remote_jid: remoteJid,
             contact_id: chat.contactId,
@@ -571,8 +610,12 @@ export class WhatsAppRepository {
 
     const supabase = this.db();
     if (supabase) {
-      await supabase.from("whatsapp_outbox").insert({
+      const organizationId = await this.resolveOrganizationIdForAccount(
+        entry.accountId,
+      );
+      const { error } = await supabase.from("whatsapp_outbox").insert({
         id: record.id,
+        organization_id: organizationId,
         account_id: record.accountId,
         contact_id: record.contactId,
         recipient: record.recipient,
@@ -584,6 +627,9 @@ export class WhatsAppRepository {
         created_at: record.createdAt,
         updated_at: record.updatedAt,
       });
+      if (error) {
+        throw new AppError(500, "db_error", "Failed to enqueue WhatsApp outbox item");
+      }
     }
     return record;
   }
@@ -639,13 +685,20 @@ export class WhatsAppRepository {
 
     const supabase = this.db();
     if (supabase) {
-      await supabase.from("whatsapp_events").insert({
+      const organizationId = await this.resolveOrganizationIdForAccount(
+        accountId,
+      );
+      const { error } = await supabase.from("whatsapp_events").insert({
         id: record.id,
+        organization_id: organizationId,
         account_id: record.accountId,
         event_type: record.eventType,
         payload: record.payload,
         created_at: record.createdAt,
       });
+      if (error) {
+        throw new AppError(500, "db_error", "Failed to record WhatsApp event");
+      }
     }
     return record;
   }
@@ -695,6 +748,9 @@ export class WhatsAppRepository {
   private mapMessage(row: Record<string, unknown>): WhatsAppMessageRecord {
     return {
       id: String(row.id),
+      ...(row.organization_id
+        ? { organizationId: String(row.organization_id) }
+        : {}),
       accountId: String(row.account_id),
       contactId: row.contact_id ? String(row.contact_id) : null,
       remoteJid: String(row.remote_jid),
@@ -711,6 +767,9 @@ export class WhatsAppRepository {
   private mapChat(row: Record<string, unknown>): WhatsAppChatRecord {
     return {
       id: String(row.id),
+      ...(row.organization_id
+        ? { organizationId: String(row.organization_id) }
+        : {}),
       accountId: String(row.account_id),
       remoteJid: String(row.remote_jid),
       contactId: row.contact_id ? String(row.contact_id) : null,
@@ -723,6 +782,9 @@ export class WhatsAppRepository {
   private mapAccount(row: Record<string, unknown>): WhatsAppAccountRecord {
     return {
       id: String(row.id),
+      ...(row.organization_id
+        ? { organizationId: String(row.organization_id) }
+        : {}),
       userId: String(row.user_id),
       name: String(row.name),
       phoneNumber: row.phone_number ? String(row.phone_number) : null,

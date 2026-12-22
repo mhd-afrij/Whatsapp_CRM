@@ -1,4 +1,4 @@
-import { WhatsAppRepository } from "./whatsapp.repository";
+import { DEFAULT_ORGANIZATION_ID, WhatsAppRepository } from "./whatsapp.repository";
 import type {
   WhatsAppAccountRecord,
   WhatsAppMessageRecord,
@@ -138,5 +138,30 @@ describe("WhatsAppRepository (memory)", () => {
     expect(
       await repo.insertMessage(message("d1", "keepme", "2026-01-01T00:00:02Z")),
     ).toBe(true);
+  });
+
+  it("assigns default organizationId and throws when Supabase persistence fails", async () => {
+    const repo = new WhatsAppRepository();
+    const created = await repo.createAccount(account("org-check"));
+    expect(created.organizationId).toBe(DEFAULT_ORGANIZATION_ID);
+
+    const upsertMock = jest.fn().mockResolvedValue({
+      error: { message: "not-null violation" },
+    });
+    jest
+      .spyOn(repo as unknown as { db: () => unknown }, "db")
+      .mockReturnValue({
+        from: () => ({ upsert: upsertMock }),
+      });
+
+    await expect(repo.createAccount(account("fail-db"))).rejects.toThrow(
+      "Failed to persist WhatsApp account",
+    );
+    expect(upsertMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "fail-db",
+        organization_id: DEFAULT_ORGANIZATION_ID,
+      }),
+    );
   });
 });
