@@ -38,7 +38,7 @@ import {
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/crm/AppShell";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, resolveApiUrl } from "@/lib/api";
 import {
   useWhatsAppRealtime,
   type RealtimeChat,
@@ -767,7 +767,7 @@ export default function InboxPage() {
         });
         setPendingFile((p) => (p ? { ...p, progress: 100 } : null));
         mediaId = uploadRes.data.id;
-        mediaUrl = `/api/whatsapp/media/${uploadRes.data.id}`;
+        mediaUrl = `/api/whatsapp/media/${uploadRes.data.id}/content`;
         messageType = mimeType.startsWith("image/")
           ? "image"
           : mimeType.startsWith("video/")
@@ -1858,16 +1858,51 @@ export default function InboxPage() {
                                   {msg.quotedContent}
                                 </div>
                               )}
+                              {msg.mediaUrl && msg.type === "sticker" && (
+                                <img
+                                  src={resolveApiUrl(msg.mediaUrl)}
+                                  alt="Sticker"
+                                  className="w-28 h-28 object-contain"
+                                />
+                              )}
                               {msg.mediaUrl && msg.type === "image" && (
                                 <img
-                                  src={msg.mediaUrl}
+                                  src={resolveApiUrl(msg.mediaUrl)}
                                   alt="Attachment"
                                   className="max-w-xs rounded-lg"
                                 />
                               )}
-                              <p className="text-[13px] text-[#EAF0F6] whitespace-pre-wrap">
-                                {msg.text || "This message type is not supported yet"}
-                              </p>
+                              {msg.mediaUrl && msg.type === "video" && (
+                                <video
+                                  src={resolveApiUrl(msg.mediaUrl)}
+                                  controls
+                                  className="max-w-xs rounded-lg"
+                                />
+                              )}
+                              {msg.mediaUrl &&
+                                (msg.type === "audio" || msg.type === "voice") && (
+                                  <audio
+                                    src={resolveApiUrl(msg.mediaUrl)}
+                                    controls
+                                    className="max-w-xs"
+                                  />
+                                )}
+                              {msg.mediaUrl && msg.type === "document" && (
+                                <a
+                                  href={resolveApiUrl(msg.mediaUrl)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1.5 text-[12px] text-[#1FD19A] underline"
+                                >
+                                  <FileText className="w-4 h-4" />
+                                  <span>Download document</span>
+                                </a>
+                              )}
+                              {!(msg.mediaUrl && msg.type === "sticker") && (
+                                <p className="text-[13px] text-[#EAF0F6] whitespace-pre-wrap">
+                                  {msg.text || "This message type is not supported yet"}
+                                </p>
+                              )}
                               <div className="flex items-center justify-end gap-1.5 text-[11px] text-[#93A1B0]">
                                 {msg.isEdited && <span>Edited</span>}
                                 <span>{formatTime(msg.timestamp)}</span>
@@ -1897,19 +1932,54 @@ export default function InboxPage() {
                                   {msg.quotedContent}
                                 </div>
                               )}
+                              {msg.mediaUrl && msg.type === "sticker" && (
+                                <img
+                                  src={resolveApiUrl(msg.mediaUrl)}
+                                  alt="Sticker"
+                                  className="w-28 h-28 object-contain"
+                                />
+                              )}
                               {msg.mediaUrl && msg.type === "image" && (
                                 <img
-                                  src={msg.mediaUrl}
+                                  src={resolveApiUrl(msg.mediaUrl)}
                                   alt="Attachment"
                                   className="max-w-xs rounded-lg"
                                 />
                               )}
-                              <p className="text-[13px] text-[#EAF0F6] whitespace-pre-wrap">
-                                {msg.isDeleted
-                                  ? "This message was deleted"
-                                  : msg.text ||
-                                    "This message type is not supported yet"}
-                              </p>
+                              {msg.mediaUrl && msg.type === "video" && (
+                                <video
+                                  src={resolveApiUrl(msg.mediaUrl)}
+                                  controls
+                                  className="max-w-xs rounded-lg"
+                                />
+                              )}
+                              {msg.mediaUrl &&
+                                (msg.type === "audio" || msg.type === "voice") && (
+                                  <audio
+                                    src={resolveApiUrl(msg.mediaUrl)}
+                                    controls
+                                    className="max-w-xs"
+                                  />
+                                )}
+                              {msg.mediaUrl && msg.type === "document" && (
+                                <a
+                                  href={resolveApiUrl(msg.mediaUrl)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1.5 text-[12px] text-[#1FD19A] underline"
+                                >
+                                  <FileText className="w-4 h-4" />
+                                  <span>Download document</span>
+                                </a>
+                              )}
+                              {!(msg.mediaUrl && msg.type === "sticker") && (
+                                <p className="text-[13px] text-[#EAF0F6] whitespace-pre-wrap">
+                                  {msg.isDeleted
+                                    ? "This message was deleted"
+                                    : msg.text ||
+                                      "This message type is not supported yet"}
+                                </p>
+                              )}
                               <div className="flex items-center justify-end gap-1.5 text-[11px] text-[#93A1B0]">
                                 {msg.isEdited && <span>Edited</span>}
                                 <span>{formatTime(msg.timestamp)}</span>

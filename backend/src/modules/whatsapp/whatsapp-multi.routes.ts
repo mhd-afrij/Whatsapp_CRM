@@ -477,7 +477,10 @@ whatsappMultiRouter.post(
           mimeType: record.mimeType,
           fileName: record.fileName,
           caption: typeof text === "string" ? text : undefined,
-          mediaUrl: typeof mediaUrl === "string" ? mediaUrl : `/api/whatsapp/media/${record.id}`,
+          mediaUrl:
+            typeof mediaUrl === "string"
+              ? mediaUrl
+              : `/api/whatsapp/media/${record.id}/content`,
         },
       );
       response.status(201).json({ data: message });
@@ -753,6 +756,32 @@ whatsappMultiRouter.post(
       ...(buffer ? { buffer } : { size: Number(size ?? 0) }),
     });
     response.status(201).json({ data: record });
+  },
+);
+
+whatsappMultiRouter.get(
+  "/media/:mediaId/content",
+  requirePermission("media.view"),
+  async (request: Request, response: Response) => {
+    const { record, buffer } = await whatsappMediaService.getMediaBuffer({
+      mediaId: String(request.params.mediaId),
+      organizationId: DEFAULT_ORGANIZATION_ID,
+    });
+    const account = await whatsappManager.getAccountForUser(
+      record.accountId,
+      getUserId(request),
+    );
+    if (!account) {
+      notFound(response);
+      return;
+    }
+    response.setHeader("Content-Type", record.mimeType);
+    response.setHeader("Cache-Control", "private, max-age=300");
+    response.setHeader(
+      "Content-Disposition",
+      `inline; filename="${record.fileName.replace(/"/g, "")}"`,
+    );
+    response.send(buffer);
   },
 );
 

@@ -17,6 +17,8 @@ import {
   type ChatListOptions,
   type MessageListOptions,
 } from "./whatsapp.repository";
+import { DEFAULT_ORGANIZATION_ID } from "../settings/settings.service";
+import { whatsappMediaService } from "./whatsapp-media.service";
 import { normalizePhoneDigits } from "./phone";
 import {
   formatPhoneDisplay,
@@ -1247,6 +1249,47 @@ export class WhatsAppManager extends EventEmitter {
             ? `${normalizePhoneDigits(identity.resolvedPhone)}@s.whatsapp.net`
             : remoteJid;
 
+        let mediaUrl: string | null = null;
+        if (
+          parsed.type === "image" ||
+          parsed.type === "video" ||
+          parsed.type === "audio" ||
+          parsed.type === "voice" ||
+          parsed.type === "document" ||
+          parsed.type === "sticker"
+        ) {
+          try {
+            const baileys = (await import("@whiskeysockets/baileys")) as any;
+            if (typeof baileys.downloadMediaMessage === "function") {
+              const buffer = (await baileys.downloadMediaMessage(
+                raw,
+                "buffer",
+                {},
+                {
+                  logger: console as any,
+                  reuploadRequest: runtime.socket?.updateMediaMessage,
+                },
+              )) as Buffer;
+              if (Buffer.isBuffer(buffer) && buffer.length > 0) {
+                const mime = parsed.mimeType || "application/octet-stream";
+                const savedMedia = await whatsappMediaService.uploadMedia({
+                  organizationId:
+                    runtime.account.organizationId ?? DEFAULT_ORGANIZATION_ID,
+                  accountId: runtime.account.id,
+                  chatId: "inbound",
+                  userId: runtime.account.userId,
+                  fileName: parsed.fileName || `${parsed.type}-${messageId}`,
+                  mimeType: mime,
+                  buffer,
+                });
+                mediaUrl = `/api/whatsapp/media/${savedMedia.id}/content`;
+              }
+            }
+          } catch {
+            // Best-effort media download; keep message text/type even if download fails.
+          }
+        }
+
         const record: WhatsAppMessageRecord = {
           id: randomUUID(),
           accountId: runtime.account.id,
@@ -1256,7 +1299,7 @@ export class WhatsAppManager extends EventEmitter {
           direction: "inbound",
           messageType: parsed.type,
           content: parsed.content,
-          mediaUrl: null,
+          mediaUrl,
           status: "received",
           timestamp,
           senderJid,
