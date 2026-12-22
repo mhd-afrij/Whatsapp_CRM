@@ -1861,6 +1861,7 @@ export default function InboxPage() {
                               {msg.mediaUrl && msg.type === "sticker" && (
                                 <img
                                   src={resolveApiUrl(msg.mediaUrl)}
+                                  crossOrigin="use-credentials"
                                   alt="Sticker"
                                   className="w-28 h-28 object-contain"
                                 />
@@ -1868,6 +1869,7 @@ export default function InboxPage() {
                               {msg.mediaUrl && msg.type === "image" && (
                                 <img
                                   src={resolveApiUrl(msg.mediaUrl)}
+                                  crossOrigin="use-credentials"
                                   alt="Attachment"
                                   className="max-w-xs rounded-lg"
                                 />
@@ -1875,6 +1877,7 @@ export default function InboxPage() {
                               {msg.mediaUrl && msg.type === "video" && (
                                 <video
                                   src={resolveApiUrl(msg.mediaUrl)}
+                                  crossOrigin="use-credentials"
                                   controls
                                   className="max-w-xs rounded-lg"
                                 />
@@ -1883,6 +1886,7 @@ export default function InboxPage() {
                                 (msg.type === "audio" || msg.type === "voice") && (
                                   <audio
                                     src={resolveApiUrl(msg.mediaUrl)}
+                                    crossOrigin="use-credentials"
                                     controls
                                     className="max-w-xs"
                                   />
@@ -1935,6 +1939,7 @@ export default function InboxPage() {
                               {msg.mediaUrl && msg.type === "sticker" && (
                                 <img
                                   src={resolveApiUrl(msg.mediaUrl)}
+                                  crossOrigin="use-credentials"
                                   alt="Sticker"
                                   className="w-28 h-28 object-contain"
                                 />
@@ -1942,6 +1947,7 @@ export default function InboxPage() {
                               {msg.mediaUrl && msg.type === "image" && (
                                 <img
                                   src={resolveApiUrl(msg.mediaUrl)}
+                                  crossOrigin="use-credentials"
                                   alt="Attachment"
                                   className="max-w-xs rounded-lg"
                                 />
@@ -1949,6 +1955,7 @@ export default function InboxPage() {
                               {msg.mediaUrl && msg.type === "video" && (
                                 <video
                                   src={resolveApiUrl(msg.mediaUrl)}
+                                  crossOrigin="use-credentials"
                                   controls
                                   className="max-w-xs rounded-lg"
                                 />
@@ -1957,6 +1964,7 @@ export default function InboxPage() {
                                 (msg.type === "audio" || msg.type === "voice") && (
                                   <audio
                                     src={resolveApiUrl(msg.mediaUrl)}
+                                    crossOrigin="use-credentials"
                                     controls
                                     className="max-w-xs"
                                   />
