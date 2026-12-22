@@ -337,16 +337,39 @@ export class WhatsAppRepository {
     updates: Partial<Pick<WhatsAppMessageRecord, "messageId" | "status" | "content" | "mediaUrl">>,
   ): Promise<WhatsAppMessageRecord | null> {
     const list = this.memMessages.get(accountId) || [];
-    const target = list.find((m) => m.id === id || m.messageId === id);
+    let target = list.find((m) => m.id === id || m.messageId === id);
+    const supabase = this.db();
+    if (!target && supabase) {
+      const { data } = await supabase
+        .from("whatsapp_messages")
+        .select("*")
+        .eq("account_id", accountId)
+        .or(`id.eq.${id},message_id.eq.${id}`)
+        .maybeSingle();
+      if (data) {
+        target = this.mapMessage(data);
+        list.push(target);
+        this.memMessages.set(accountId, list);
+      }
+    }
     if (!target) return null;
     Object.assign(target, updates);
-    const supabase = this.db();
     if (supabase) {
-      await supabase
+      const dbPatch: Record<string, unknown> = {
+        updated_at: new Date().toISOString(),
+      };
+      if (updates.messageId !== undefined) dbPatch.message_id = updates.messageId;
+      if (updates.status !== undefined) dbPatch.status = updates.status;
+      if (updates.content !== undefined) dbPatch.content = updates.content;
+      if (updates.mediaUrl !== undefined) dbPatch.media_url = updates.mediaUrl;
+      const { error } = await supabase
         .from("whatsapp_messages")
-        .update({ ...updates, updated_at: new Date().toISOString() })
+        .update(dbPatch)
         .eq("account_id", accountId)
         .eq("id", target.id);
+      if (error) {
+        throw new AppError(500, "db_error", "Failed to update WhatsApp message");
+      }
     }
     return target;
   }

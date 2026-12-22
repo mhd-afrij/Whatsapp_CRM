@@ -495,6 +495,9 @@ export class WhatsAppManager extends EventEmitter {
       socket.ev.on("messages.update", (updates: any[]) => {
         void this.handleMessagesUpdate(runtime, updates);
       });
+      socket.ev.on("message-receipt.update", (receipts: any[]) => {
+        void this.handleReceiptUpdate(runtime, receipts);
+      });
 
       return runtime.account;
     } catch (error) {
@@ -1186,6 +1189,44 @@ export class WhatsAppManager extends EventEmitter {
       } catch (error) {
         console.error(
           `[whatsapp] failed to persist inbound message for account ${
+            runtime.account.id
+          }: ${error instanceof Error ? error.message : "unknown error"}`,
+        );
+      }
+    }
+  }
+
+  private async handleReceiptUpdate(
+    runtime: AccountRuntime,
+    receipts: any[],
+  ): Promise<void> {
+    for (const item of receipts ?? []) {
+      const messageId = item?.key?.id;
+      if (typeof messageId !== "string") continue;
+      const rec = item?.receipt;
+      const status = rec?.readTimestamp
+        ? "read"
+        : rec?.receiptTimestamp
+          ? "delivered"
+          : null;
+      if (!status) continue;
+
+      try {
+        const message = await whatsappRepository.updateMessageStatus(
+          runtime.account.id,
+          messageId,
+          status,
+        );
+        if (!message) continue;
+        this.emit("whatsapp:message:updated", {
+          accountId: runtime.account.id,
+          userId: runtime.account.userId,
+          message,
+          status,
+        });
+      } catch (error) {
+        console.error(
+          `[whatsapp] failed to process receipt update for account ${
             runtime.account.id
           }: ${error instanceof Error ? error.message : "unknown error"}`,
         );

@@ -489,6 +489,29 @@ export default function InboxPage() {
         ),
       );
     },
+    onMessageUpdated: (payload) => {
+      const mapped = mapRealtimeMsg(payload.message);
+      setConversations((prev) =>
+        prev.map((c) => {
+          if (c.accountId !== payload.accountId) return c;
+          const hasTarget = c.messages.some(
+            (m) =>
+              m.id === mapped.id ||
+              (mapped.messageId && m.messageId === mapped.messageId),
+          );
+          if (!hasTarget) return c;
+          return {
+            ...c,
+            messages: c.messages.map((m) =>
+              m.id === mapped.id ||
+              (mapped.messageId && m.messageId === mapped.messageId)
+                ? { ...m, ...mapped }
+                : m,
+            ),
+          };
+        }),
+      );
+    },
     onMessage: (payload) => {
       if (payload.message.remoteJid === "status@broadcast") return;
       const convId = `wa:${payload.accountId}:${payload.message.remoteJid}`;
