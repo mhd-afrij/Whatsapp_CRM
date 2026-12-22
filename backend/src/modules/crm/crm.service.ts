@@ -1,5 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { database } from "../../data";
+import {
+  getSupabaseAdminClient,
+  isSupabaseAdminConfigured,
+} from "../../config/supabase";
+import { crmRepository } from "../../db/crm.repository";
 import { AppError } from "../auth/errors";
 import { leadStageSchema, createLeadSchema } from "@whatsapp-crm/shared";
 
@@ -38,76 +43,141 @@ export interface PipelineStage {
   type: "prospecting" | "qualification" | "proposal" | "negotiation" | "closing";
 }
 
+export interface CustomFieldDef {
+  id: string;
+  name: string;
+  type: "text" | "number" | "date" | "dropdown";
+  required: boolean;
+}
+
 class CrmService {
+  private readonly memCustomers: Customer[] = [];
+  private readonly memCustomFields: CustomFieldDef[] = [];
+  private readonly memPipelineStages: PipelineStage[] = [
+    { id: "New", name: "New", position: 0, is_terminal: false, type: "prospecting" },
+    { id: "Contacted", name: "Contacted", position: 1, is_terminal: false, type: "prospecting" },
+    { id: "Qualified", name: "Qualified", position: 2, is_terminal: false, type: "qualification" },
+    { id: "Proposal Sent", name: "Proposal Sent", position: 3, is_terminal: false, type: "proposal" },
+    { id: "Negotiation", name: "Negotiation", position: 4, is_terminal: false, type: "negotiation" },
+    { id: "Won", name: "Won", position: 5, is_terminal: true, type: "closing" },
+    { id: "Lost", name: "Lost", position: 6, is_terminal: true, type: "closing" },
+  ];
+
+  private db() {
+    return isSupabaseAdminConfigured() ? getSupabaseAdminClient() : null;
+  }
+
   async listLeads(stage?: string, tag?: string, owner?: string, cursor?: string) {
-    let query = database.db.from("leads").select("*");
-
-    if (stage) {
-      query = query.eq("stage", stage);
+    const sb = this.db();
+    if (!sb) {
+      let leads = await crmRepository.listLeads();
+      if (stage) leads = leads.filter((l) => l.stage === stage);
+      if (tag) leads = leads.filter((l) => l.tag === tag);
+      if (owner) leads = leads.filter((l) => l.owner === owner);
+      if (cursor) leads = leads.filter((l) => l.id < cursor);
+      return leads as unknown as Lead[];
     }
 
-    if (tag) {
-      query = query.eq("tag", tag);
-    }
-
-    if (owner) {
-      query = query.eq("owner_id", owner);
-    }
-
-    if (cursor) {
-      query = query.lt("id", cursor);
-    }
+    let query = sb.from("crm_leads").select("*");
+    if (stage) query = query.eq("stage", stage);
+    if (tag) query = query.eq("tag", tag);
+    if (owner) query = query.eq("owner", owner);
+    if (cursor) query = query.lt("id", cursor);
 
     const { data, error } = await query.order("created_at", { ascending: false });
-
-    if (error) throw error;
+    if (error) throw new AppError(500, "db_error", error.message);
     return data as unknown as Lead[];
   }
 
   async updateLead(leadId: string, updates: Record<string, unknown>, userId: string, userRole: string) {
-    // Check permission: crm.lead.edit
-    const { data: lead, error: leadError } = await database.db
-      .from("leads")
+    const sb = this.db();
+    if (!sb) {
+      const leads = await crmRepository.listLeads();
+      const existing = leads.find((l) => l.id === leadId);
+      if (!existing) {
+        throw new AppError(404, "lead_not_found", "Lead not found");
+      }
+      const isAgent =
+        !userRole.toLowerCase().includes("admin") &&
+        !userRole.toLowerCase().includes("owner") &&
+        !userRole.toLowerCase().includes("lead");
+      if (isAgent && existing.owner !== userId) {
+        throw new AppError(403, "forbidden", "You cannot update this lead");
+      }
+      if (typeof updates.stage === "string") {
+        const updated = await crmRepository.updateLeadStage(leadId, {
+          stage: updates.stage as LeadStage,
+        });
+        return updated;
+      }
+      Object.assign(existing, updates);
+      return existing;
+    }
+
+    const { data: lead, error: leadError } = await sb
+      .from("crm_leads")
       .select("*")
       .eq("id", leadId)
       .single();
 
-    if (leadError) throw leadError;
+    if (leadError) throw new AppError(500, "db_error", leadError.message);
     if (!lead) {
       throw new AppError(404, "lead_not_found", "Lead not found");
     }
 
-    // Visibility enforcement
-    const isAgent = userRole !== "Admin" && userRole !== "Owner";
-    if (isAgent && lead.owner_id !== userId) {
+    const isAgent =
+      !userRole.toLowerCase().includes("admin") &&
+      !userRole.toLowerCase().includes("owner") &&
+      !userRole.toLowerCase().includes("lead");
+    if (isAgent && lead.owner_id !== userId && lead.owner !== userId) {
       throw new AppError(403, "forbidden", "You cannot update this lead");
     }
 
-    const { data, error } = await database.db
-      .from("leads")
+    const { data, error } = await sb
+      .from("crm_leads")
       .update(updates)
       .eq("id", leadId)
       .select()
       .single();
 
-    if (error) throw error;
+    if (error) throw new AppError(500, "db_error", error.message);
     return data;
   }
 
   async createCustomerFromContact(contactId: string, ownerId: string) {
-    // Create customer from contact, enforced by unique constraint on contact_id
-    // Soft delete customers; keep their messages and conversations
-    const { data } = await database.db
-      ?.from("crm_contacts")
+    const sb = this.db();
+    if (!sb) {
+      const contacts = await crmRepository.listContacts();
+      const contact = contacts.find((c) => c.id === contactId);
+      if (!contact) {
+        throw new AppError(404, "contact_not_found", "Contact not found");
+      }
+      const customer: Customer = {
+        id: randomUUID(),
+        contact_id: contactId,
+        name: contact.name,
+        email: contact.email,
+        phone: contact.phone,
+        owner_id: ownerId,
+        custom: {},
+        deleted_at: null,
+      };
+      this.memCustomers.push(customer);
+      return customer;
+    }
+
+    const { data, error: contactError } = await sb
+      .from("crm_contacts")
       .select("name, phone, email, role")
       .eq("id", contactId)
       .single();
 
+    if (contactError) throw new AppError(500, "db_error", contactError.message);
     if (!data) {
       throw new AppError(404, "contact_not_found", "Contact not found");
     }
 
-    const { data: customer, error: customerError } = await database.db
+    const { data: customer, error: customerError } = await sb
       .from("customers")
       .insert({
         contact_id: contactId,
@@ -121,43 +191,50 @@ class CrmService {
       .select()
       .single();
 
-    if (customerError) throw customerError;
+    if (customerError) throw new AppError(500, "db_error", customerError.message);
     return customer;
   }
 
   async listCustomers(filters: { tag?: string; owner?: string; cursor?: string } = {}) {
     const { tag, owner, cursor } = filters;
-    let query = database.db.from("customers").select("*");
-
-    if (tag) {
-      query = query.eq("custom->>tag", tag);
+    const sb = this.db();
+    if (!sb) {
+      let list = this.memCustomers.filter((c) => c.deleted_at === null);
+      if (tag) list = list.filter((c) => c.custom.tag === tag);
+      if (owner) list = list.filter((c) => c.owner_id === owner);
+      if (cursor) list = list.filter((c) => c.id < cursor);
+      return list;
     }
 
-    if (owner) {
-      query = query.eq("owner_id", owner);
-    }
-
-    if (cursor) {
-      query = query.lt("id", cursor);
-    }
+    let query = sb.from("customers").select("*");
+    if (tag) query = query.eq("custom->>tag", tag);
+    if (owner) query = query.eq("owner_id", owner);
+    if (cursor) query = query.lt("id", cursor);
 
     const { data, error } = await query.order("created_at", { ascending: false });
-
-    if (error) throw error;
+    if (error) throw new AppError(500, "db_error", error.message);
     return data as unknown as Customer[];
   }
 
   async getCustomer(id: string, userId: string, userRole: string) {
-    const query = database.db.from("customers").select("*").eq("id", id);
-    const { data: customer, error } = await query.single();
+    const sb = this.db();
+    let customer: Customer | null = null;
+    if (!sb) {
+      customer = this.memCustomers.find((c) => c.id === id) ?? null;
+    } else {
+      const { data, error } = await sb.from("customers").select("*").eq("id", id).single();
+      if (error) throw new AppError(500, "db_error", error.message);
+      customer = data as unknown as Customer | null;
+    }
 
-    if (error) throw error;
     if (!customer) {
       throw new AppError(404, "customer_not_found", "Customer not found");
     }
 
-    // Visibility: agents see their own customers; leads/admins see all
-    const isAgent = userRole !== "Admin" && userRole !== "Owner";
+    const isAgent =
+      !userRole.toLowerCase().includes("admin") &&
+      !userRole.toLowerCase().includes("owner") &&
+      !userRole.toLowerCase().includes("lead");
     if (isAgent && customer.owner_id !== userId) {
       throw new AppError(403, "forbidden", "You cannot view this customer");
     }
@@ -173,10 +250,9 @@ class CrmService {
     priority: LeadPriority,
     tag: string,
     ownerId: string,
-    conversationId: string,
-    now = new Date()
+    _conversationId: string,
+    _now = new Date()
   ) {
-    // Validation using Zod schema
     const result = createLeadSchema.safeParse({
       title,
       company,
@@ -191,108 +267,76 @@ class CrmService {
       throw new AppError(400, "validation_error", JSON.stringify(result.error.format()));
     }
 
-    const { data, error } = await database.db
-      .from("leads")
-      .insert({
-        title,
-        company,
-        stage,
-        value,
-        priority,
-        tag,
-        owner_id: ownerId,
-        status: "open",
-        expected_close: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-        conversation_id: conversationId,
-      })
-      .select()
-      .single();
-
-    if (error) throw error;
-    if (!data) {
-      throw new AppError(500, "lead_create_failed", "Failed to create lead");
-    }
-
-    // Insert into lead_stage_history
-    await database.db.from("lead_stage_history").insert({
-      lead_id: data.id,
-      from_stage: null,
-      to_stage: stage,
-      by_user: ownerId,
-      at: now,
+    return crmRepository.createLead({
+      title,
+      company,
+      stage,
+      value,
+      priority,
+      tag,
+      owner: ownerId,
+      expectedClose: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
     });
-
-    // Emit lead.moved event
-    // sockets.emit("lead.moved", { leadId: data.id, fromStage: null, toStage: stage });
-
-    return data;
   }
 
   async moveLeadStage(
     leadId: string,
     toStage: LeadStage,
-    byUserId: string,
-    now = new Date()
+    _byUserId: string,
+    _now = new Date()
   ) {
-    // Transaction: update stage, insert history row, audit log, emit lead.moved
-    const { data: lead, error: leadError } = await database.db
-      .from("leads")
-      .select("*")
-      .eq("id", leadId)
-      .single();
-
-    if (leadError) throw leadError;
-    if (!lead) {
+    const updated = await crmRepository.updateLeadStage(leadId, {
+      stage: toStage,
+    });
+    if (!updated) {
       throw new AppError(404, "lead_not_found", "Lead not found");
     }
-
-    // Update lead stage
-    const { data: updatedLead, error: updateError } = await database.db
-      .from("leads")
-      .update({ stage: toStage })
-      .eq("id", leadId)
-      .select()
-      .single();
-
-    if (updateError) throw updateError;
-
-    // Insert into lead_stage_history
-    await database.db.from("lead_stage_history").insert({
-      lead_id: leadId,
-      from_stage: lead.stage,
-      to_stage: toStage,
-      by_user: byUserId,
-      at: now,
-    });
-
-    // Emit lead.moved event
-    // sockets.emit("lead.moved", { leadId, fromStage: lead.stage, toStage, byUser: byUserId });
-
-    // Update funnel metrics in M7
-    return updatedLead;
+    return updated;
   }
 
   async listPipelineStages() {
-    const { data, error } = await database.db
+    const sb = this.db();
+    if (!sb) {
+      return [...this.memPipelineStages].sort((a, b) => a.position - b.position);
+    }
+
+    const { data, error } = await sb
       .from("pipeline_stages")
       .select("*")
       .order("position", { ascending: true });
 
-    if (error) throw error;
+    if (error) throw new AppError(500, "db_error", error.message);
     return data as unknown as PipelineStage[];
   }
 
-  async reorderPipelineStages(
-    stageIds: string[],
-    _byUserId: string
-  ) {
-    // Validate: stages with leads cannot be deleted; archive or force move first
+  async reorderPipelineStages(stageIds: string[], _byUserId: string) {
+    const sb = this.db();
+    if (!sb) {
+      const leads = await crmRepository.listLeads();
+      for (const stageId of stageIds) {
+        const count = leads.filter((l) => l.stage === stageId).length;
+        if (count > 0 && !["Won", "Lost"].includes(stageId)) {
+          throw new AppError(
+            400,
+            "stage_has_leads",
+            `Cannot reorder stage "${stageId}" - it has ${count} lead(s)`,
+          );
+        }
+      }
+      stageIds.forEach((id, idx) => {
+        const stage = this.memPipelineStages.find((s) => s.id === id);
+        if (stage) stage.position = idx;
+      });
+      return stageIds;
+    }
+
     for (const stageId of stageIds) {
-      const { count } = await database.db
-        .from("leads")
-        .select("id", { count: "exact" })
+      const { count, error } = await sb
+        .from("crm_leads")
+        .select("id", { count: "exact", head: true })
         .eq("stage", stageId);
 
+      if (error) throw new AppError(500, "db_error", error.message);
       if ((count ?? 0) > 0 && !["Won", "Lost"].includes(stageId)) {
         throw new AppError(
           400,
@@ -302,16 +346,13 @@ class CrmService {
       }
     }
 
-    // Update positions
     for (let i = 0; i < stageIds.length; i++) {
-      await database.db
+      const { error } = await sb
         .from("pipeline_stages")
         .update({ position: i })
         .eq("id", stageIds[i]);
+      if (error) throw new AppError(500, "db_error", error.message);
     }
-
-    // Emit pipeline.stages.updated event
-    // sockets.emit("pipeline.stages.updated", { stageIds });
 
     return stageIds;
   }
@@ -321,40 +362,51 @@ class CrmService {
     type: "text" | "number" | "date" | "dropdown",
     required = false,
   ) {
-    const { data, error } = await database.db
+    const sb = this.db();
+    if (!sb) {
+      const field: CustomFieldDef = {
+        id: randomUUID(),
+        name,
+        type: type ?? "text",
+        required,
+      };
+      this.memCustomFields.push(field);
+      return field;
+    }
+
+    const { data, error } = await sb
       .from("custom_field_defs")
       .insert({ name, type, required })
       .select()
       .single();
 
-    if (error) throw error;
+    if (error) throw new AppError(500, "db_error", error.message);
     return data;
   }
 
   async listCustomFields() {
-    const { data, error } = await database.db
-      .from("custom_field_defs")
-      .select("*");
+    const sb = this.db();
+    if (!sb) {
+      return [...this.memCustomFields];
+    }
 
-    if (error) throw error;
+    const { data, error } = await sb.from("custom_field_defs").select("*");
+    if (error) throw new AppError(500, "db_error", error.message);
     return data;
   }
 
   async validateCustomFields(
-    customerId: string,
+    _customerId: string,
     fieldValues: Record<string, unknown>,
   ) {
-    const { data: fieldDefs, error } = await database.db
-      .from("custom_field_defs")
-      .select("*");
-    if (error) throw error;
+    const fieldDefs = await this.listCustomFields();
 
     for (const def of fieldDefs ?? []) {
-      const name = String(def.name);
+      const record = def as Record<string, unknown>;
+      const name = String(record.name);
       const value = fieldValues[name];
 
-      // Check required fields
-      if (def.required && (!value || value === "")) {
+      if (record.required && (!value || value === "")) {
         throw new AppError(
           400,
           "missing_custom_field",
@@ -362,16 +414,15 @@ class CrmService {
         );
       }
 
-      // Type validation
       if (value !== undefined && value !== null) {
-        if (def.type === "number" && isNaN(Number(value))) {
+        if (record.type === "number" && isNaN(Number(value))) {
           throw new AppError(
             400,
             "invalid_custom_field_type",
             `Custom field "${name}" must be a number`,
           );
         }
-        if (def.type === "date" && isNaN(Date.parse(String(value)))) {
+        if (record.type === "date" && isNaN(Date.parse(String(value)))) {
           throw new AppError(
             400,
             "invalid_custom_field_type",

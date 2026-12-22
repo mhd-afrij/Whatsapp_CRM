@@ -28,6 +28,7 @@ import {
   X,
 } from "lucide-react";
 import { apiRequest, setStoredToken } from "@/lib/api";
+import { closeWhatsAppSocket } from "@/lib/socket";
 import { cn } from "@/lib/utils";
 
 interface NavItem {
@@ -97,10 +98,12 @@ export function AppShell({
       await apiRequest("/api/v1/auth/logout", { method: "POST" });
     } catch {
       // Ignore network errors on logout
+    } finally {
+      closeWhatsAppSocket();
+      setStoredToken(null);
+      setCurrentUser(null);
+      router.push("/login");
     }
-    setStoredToken(null);
-    setCurrentUser(null);
-    router.push("/login");
   }
 
   return (
