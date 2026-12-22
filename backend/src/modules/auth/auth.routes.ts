@@ -3,6 +3,7 @@ import { loginRequestSchema, type AuthUser } from "@whatsapp-crm/shared";
 
 import { env } from "../../config/env";
 import { repositories } from "../../data";
+import { crmRepository } from "../../db/crm.repository";
 import { CSRF_COOKIE_NAME, generateCsrfToken } from "../../middleware/csrf";
 import {
   acceptInvitation,
@@ -26,6 +27,8 @@ import {
   updateRole,
 } from "../roles/roles.service";
 import {
+  adminInitiatePasswordReset,
+  createEmployeeAccount,
   inviteUser,
   inviteUsersFromCsv,
   listUsers,
@@ -134,6 +137,14 @@ authRouter.get("/csrf", (_request: Request, response: Response) => {
     httpOnly: false,
   });
   response.status(200).json({ csrfToken });
+});
+
+authRouter.post("/register", (_request: Request, response: Response) => {
+  response.status(404).json({ error: "Public registration is disabled" });
+});
+
+authRouter.post("/signup", (_request: Request, response: Response) => {
+  response.status(404).json({ error: "Public registration is disabled" });
 });
 
 authRouter.post("/login", async (request: Request, response: Response) => {
@@ -331,10 +342,12 @@ authRouter.post(
   requireAuth,
   requirePermission("users.invite"),
   async (request: Request, response: Response) => {
-    const { email, roleId, role } = (request.body || {}) as {
+    const { name, email, roleId, role, password } = (request.body || {}) as {
+      name?: unknown;
       email?: unknown;
       roleId?: unknown;
       role?: unknown;
+      password?: unknown;
     };
     if (typeof email !== "string" || !email.trim()) {
       response.status(400).json({ error: "Email required" });
@@ -355,13 +368,49 @@ authRouter.post(
       return;
     }
 
+    if (typeof name === "string" && name.trim()) {
+      const user = await createEmployeeAccount(
+        request.auth!.user.id,
+        request.auth!.permissions,
+        {
+          name: name.trim(),
+          email,
+          roleId: resolvedRoleId,
+          ...(typeof password === "string" && password.length > 0
+            ? { password }
+            : {}),
+        },
+      );
+      response.status(201).json({ data: user });
+      return;
+    }
+
     const invitation = await inviteUser(
       request.auth!.user.id,
       request.auth!.permissions,
       email,
       resolvedRoleId,
     );
+    await crmRepository.addAuditLog(
+      "AD",
+      `Invited user (${invitation.email})`,
+      `Invited by ${request.auth!.user.email}`,
+      "User Invited",
+    );
     response.status(201).json({ data: invitation });
+  },
+);
+
+authRouter.post(
+  "/users/:id/reset-password",
+  requireAuth,
+  requirePermission("users.update"),
+  async (request: Request, response: Response) => {
+    await adminInitiatePasswordReset(
+      request.auth!.user.id,
+      String(request.params.id),
+    );
+    response.status(200).json({ message: "Password reset initiated" });
   },
 );
 

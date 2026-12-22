@@ -1,13 +1,16 @@
 import { repositories } from "../../data";
 import type { UserStatus } from "../../data/types";
+import { crmRepository } from "../../db/crm.repository";
 import {
   createInvitation,
   normalizeEmail,
+  requestPasswordReset,
   toPublicUser,
   type InvitationSummary,
   type PublicUser,
 } from "../auth/auth.service";
 import { AppError } from "../auth/errors";
+import { hashPassword, PASSWORD_MIN_LENGTH } from "../auth/password";
 
 export async function listUsers(): Promise<PublicUser[]> {
   const users = await repositories.users.list();
@@ -21,6 +24,83 @@ export async function listUsers(): Promise<PublicUser[]> {
     }
     return toPublicUser(user, role);
   });
+}
+
+export async function createEmployeeAccount(
+  actorId: string,
+  actorPermissions: string[],
+  input: {
+    name: string;
+    email: string;
+    roleId: string;
+    password?: string;
+  },
+  now = new Date(),
+): Promise<PublicUser> {
+  const normalized = normalizeEmail(input.email);
+  const role = await repositories.roles.findById(input.roleId);
+  if (!role) {
+    throw new AppError(404, "role_not_found", "Role not found");
+  }
+  if (
+    !role.permissions.every((permission) =>
+      actorPermissions.includes(permission),
+    )
+  ) {
+    throw new AppError(
+      403,
+      "cannot_grant_permission",
+      "You cannot grant a permission you do not hold",
+    );
+  }
+  if (await repositories.users.findByEmail(normalized)) {
+    throw new AppError(409, "email_in_use", "Email already belongs to a user");
+  }
+
+  let passwordHash: string | null = null;
+  if (input.password !== undefined) {
+    if (input.password.length < PASSWORD_MIN_LENGTH) {
+      throw new AppError(
+        400,
+        "weak_password",
+        `Password must be at least ${PASSWORD_MIN_LENGTH} characters`,
+      );
+    }
+    passwordHash = await hashPassword(input.password);
+  }
+
+  const user = await repositories.users.create({
+    email: normalized,
+    name: input.name.trim(),
+    passwordHash,
+    roleId: role.id,
+    status: "active",
+    now,
+  });
+
+  await crmRepository.addAuditLog(
+    "AD",
+    `Created employee account (${normalized})`,
+    `Assigned role ${role.name} by ${actorId}`,
+    "User Created",
+  );
+
+  return toPublicUser(user, role);
+}
+
+export async function adminInitiatePasswordReset(
+  actorId: string,
+  targetId: string,
+  now = new Date(),
+): Promise<void> {
+  const target = await requireUser(targetId);
+  await requestPasswordReset(target.email, now);
+  await crmRepository.addAuditLog(
+    "AD",
+    `Initiated password reset (${target.email})`,
+    `Requested by ${actorId}`,
+    "Security",
+  );
 }
 
 export async function inviteUser(
