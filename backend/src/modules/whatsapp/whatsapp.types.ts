@@ -51,7 +51,7 @@ export interface WhatsAppChatRecord {
   lastMessageAt: string | null;
   unreadCount: number;
   assignedUserId?: string | null;
-  status?: "Open" | "Closed" | "Archived";
+  status?: "Open" | "Pending" | "Resolved" | "Closed" | "Archived";
   labels?: string[];
   chatName?: string | null;
   isGroup?: boolean;

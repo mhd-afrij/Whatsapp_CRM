@@ -506,6 +506,12 @@ whatsappMultiRouter.patch(
     const updated = await whatsappRepository.updateChatMeta(authz.chat.id, {
       assignedUserId,
     });
+    await crmRepository.addAuditLog(
+      "WA",
+      "Updated conversation assignment",
+      `Chat ${authz.chat.id} -> ${assignedUserId ?? "Unassigned"} by ${authz.userId}`,
+      "Inbox",
+    );
     whatsappManager.emit("whatsapp:conversation:assigned", {
       accountId: authz.chat.accountId,
       userId: authz.userId,
@@ -523,15 +529,36 @@ whatsappMultiRouter.patch(
     const authz = await authorizeChat(request, response);
     if (!authz) return;
     const status = request.body?.status;
-    if (!["Open", "Closed", "Archived"].includes(status)) {
+    if (!["Open", "Pending", "Resolved", "Closed", "Archived"].includes(status)) {
       response.status(400).json({
-        error: "Status must be Open, Closed, or Archived",
+        error: "Status must be Open, Pending, Resolved, Closed, or Archived",
         code: "bad_request",
       });
       return;
     }
     const updated = await whatsappRepository.updateChatMeta(authz.chat.id, {
       status,
+    });
+    response.json({ data: updated });
+  },
+);
+
+whatsappMultiRouter.patch(
+  "/chats/:chatId/priority",
+  requirePermission("inbox.view_assigned"),
+  async (request: Request, response: Response) => {
+    const authz = await authorizeChat(request, response);
+    if (!authz) return;
+    const priority = request.body?.priority;
+    if (!["Normal", "High", "Urgent"].includes(priority)) {
+      response.status(400).json({
+        error: "Priority must be Normal, High, or Urgent",
+        code: "bad_request",
+      });
+      return;
+    }
+    const updated = await whatsappRepository.updateChatMeta(authz.chat.id, {
+      priority,
     });
     response.json({ data: updated });
   },

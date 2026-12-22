@@ -79,6 +79,13 @@ export class WhatsAppRepository {
       content: "Just checking in to see if you had any questions about our previous message.",
       createdAt: new Date().toISOString(),
     },
+    {
+      id: "sr-3",
+      title: "Price list",
+      shortcut: "/price",
+      content: "Here is our current price list. Let us know which package works best for you!",
+      createdAt: new Date().toISOString(),
+    },
   ];
   private memMedia = new Map<string, WhatsAppMediaRecord>();
 
@@ -617,8 +624,9 @@ export class WhatsAppRepository {
     chatId: string,
     patch: {
       assignedUserId?: string | null;
-      status?: "Open" | "Closed" | "Archived";
+      status?: "Open" | "Pending" | "Resolved" | "Closed" | "Archived";
       labels?: string[];
+      priority?: "Normal" | "High" | "Urgent";
       unreadCount?: number;
     },
   ): Promise<WhatsAppChatRecord | null> {
@@ -629,6 +637,7 @@ export class WhatsAppRepository {
     }
     if (patch.status !== undefined) existing.status = patch.status;
     if (patch.labels !== undefined) existing.labels = [...patch.labels];
+    if (patch.priority !== undefined) existing.priority = patch.priority;
     if (patch.unreadCount !== undefined) existing.unreadCount = patch.unreadCount;
 
     const list = this.memChats.get(existing.accountId) || [];
@@ -642,6 +651,12 @@ export class WhatsAppRepository {
       await supabase
         .from("whatsapp_chats")
         .update({
+          ...(patch.assignedUserId !== undefined
+            ? { assigned_user_id: patch.assignedUserId }
+            : {}),
+          ...(patch.status !== undefined ? { status: patch.status } : {}),
+          ...(patch.labels !== undefined ? { labels: patch.labels } : {}),
+          ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
           ...(patch.unreadCount !== undefined
             ? { unread_count: patch.unreadCount }
             : {}),
@@ -912,7 +927,14 @@ export class WhatsAppRepository {
         ? { assignedUserId: String(row.assigned_user_id) }
         : {}),
       ...(row.status
-        ? { status: row.status as "Open" | "Closed" | "Archived" }
+        ? {
+            status: row.status as
+              | "Open"
+              | "Pending"
+              | "Resolved"
+              | "Closed"
+              | "Archived",
+          }
         : {}),
       ...(Array.isArray(row.labels)
         ? { labels: row.labels.map(String) }
