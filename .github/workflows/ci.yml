@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - develop
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,14 +20,13 @@ concurrency:
 
 jobs:
   checks:
-    name: Lint, typecheck, test and build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       NEXT_TELEMETRY_DISABLED: "1"
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up Node.js
@@ -34,10 +34,12 @@ jobs:
         with:
           node-version: "24.9"
           cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
         run: npm ci
 
+      # Typecheck and test scripts depend on the compiled @whatsapp-crm/shared package.
       - name: Build shared package
         run: npm run build:shared
 
@@ -47,8 +49,8 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test
+      - name: Run unit tests
         run: npm test
 
-      - name: Build
+      - name: Build production bundles
         run: npm run build
