@@ -500,6 +500,12 @@ export class WhatsAppManager extends EventEmitter {
       socket.ev.on("message-receipt.update", (receipts: any[]) => {
         void this.handleReceiptUpdate(runtime, receipts);
       });
+      socket.ev.on(
+        "messaging-history.set",
+        (payload: { chats?: any[]; contacts?: any[]; messages?: any[] }) => {
+          void this.handleHistorySync(runtime, payload);
+        },
+      );
 
       return runtime.account;
     } catch (error) {
@@ -1267,6 +1273,194 @@ export class WhatsAppManager extends EventEmitter {
       contactId,
       chatName,
     };
+  }
+
+  private async handleHistorySync(
+    runtime: AccountRuntime,
+    payload: { chats?: any[]; contacts?: any[]; messages?: any[] },
+  ): Promise<void> {
+    for (const contact of payload.contacts ?? []) {
+      try {
+        const lid =
+          typeof contact?.lid === "string" && contact.lid.endsWith("@lid")
+            ? contact.lid
+            : typeof contact?.id === "string" && contact.id.endsWith("@lid")
+              ? contact.id
+              : null;
+        const rawPhone =
+          typeof contact?.phoneNumber === "string"
+            ? contact.phoneNumber
+            : typeof contact?.id === "string" &&
+                contact.id.endsWith("@s.whatsapp.net")
+              ? phoneFromJid(contact.id)
+              : null;
+        const digits = rawPhone ? normalizePhoneDigits(rawPhone) : "";
+        if (lid && digits.length >= 7) {
+          await whatsappRepository.saveLidMapping(
+            runtime.account.id,
+            lid,
+            `${digits}@s.whatsapp.net`,
+            digits,
+          );
+        }
+      } catch {
+        // Ignore malformed contact entry in history sync.
+      }
+    }
+
+    const touchedChats = new Map<string, WhatsAppChatRecord>();
+
+    for (const rawChat of payload.chats ?? []) {
+      try {
+        const remoteJid =
+          typeof rawChat?.id === "string" ? rawChat.id : "";
+        if (
+          !remoteJid ||
+          remoteJid === "status@broadcast" ||
+          remoteJid.endsWith("@newsletter")
+        ) {
+          continue;
+        }
+        let effectiveJid = remoteJid;
+        let resolvedPhone: string | null = null;
+        const isGroup = remoteJid.endsWith("@g.us");
+        if (!isGroup && remoteJid.endsWith("@lid")) {
+          const mapped = await whatsappRepository.resolveLidPhone(
+            runtime.account.id,
+            remoteJid,
+          );
+          if (mapped) {
+            resolvedPhone = mapped;
+            effectiveJid = `${normalizePhoneDigits(mapped)}@s.whatsapp.net`;
+          }
+        } else if (!isGroup && remoteJid.endsWith("@s.whatsapp.net")) {
+          resolvedPhone = normalizePhoneDigits(phoneFromJid(remoteJid));
+        }
+
+        const rawTs = Number(rawChat?.conversationTimestamp ?? 0);
+        const lastMessageAt =
+          Number.isFinite(rawTs) && rawTs > 0
+            ? new Date(rawTs * 1000).toISOString()
+            : new Date().toISOString();
+        const chatName =
+          typeof rawChat?.name === "string" && rawChat.name.trim()
+            ? rawChat.name.trim()
+            : resolvedPhone
+              ? formatPhoneDisplay(resolvedPhone)
+              : null;
+        const contactId = resolvedPhone
+          ? await whatsappRepository.findContactIdByPhone(resolvedPhone)
+          : null;
+
+        const chat = await whatsappRepository.touchChat(
+          runtime.account.id,
+          effectiveJid,
+          {
+            lastMessageAt,
+            unreadDelta: 0,
+            contactId,
+            chatName,
+            isGroup,
+            resolvedPhone,
+            lidJid: remoteJid.endsWith("@lid") ? remoteJid : null,
+          },
+        );
+        touchedChats.set(chat.id, chat);
+      } catch {
+        // Continue syncing remaining chats.
+      }
+    }
+
+    for (const raw of payload.messages ?? []) {
+      const message = raw as IncomingMessageShape;
+      const messageId = message.key?.id;
+      const remoteJid = message.key?.remoteJid;
+      if (!messageId || !remoteJid) continue;
+      if (
+        remoteJid === "status@broadcast" ||
+        remoteJid.endsWith("@newsletter")
+      ) {
+        continue;
+      }
+
+      try {
+        const parsed = parseBaileysMessage(message.message);
+        if (parsed.skip || parsed.isDeleted || parsed.isEdited) continue;
+
+        const timestamp = timestampOf(message);
+        const identity = await this.resolveChatIdentity(
+          runtime,
+          message,
+          remoteJid,
+        );
+        const effectiveJid =
+          !identity.isGroup && identity.resolvedPhone
+            ? `${normalizePhoneDigits(identity.resolvedPhone)}@s.whatsapp.net`
+            : remoteJid;
+
+        const fromMe = Boolean(message.key?.fromMe);
+        const senderJid = fromMe
+          ? runtime.account.phoneNumber
+            ? `${normalizePhoneDigits(runtime.account.phoneNumber)}@s.whatsapp.net`
+            : null
+          : (message.key?.participant ?? remoteJid);
+        const senderName =
+          !fromMe &&
+          typeof message.pushName === "string" &&
+          message.pushName.trim()
+            ? message.pushName.trim()
+            : null;
+
+        const record: WhatsAppMessageRecord = {
+          id: randomUUID(),
+          accountId: runtime.account.id,
+          contactId: identity.contactId,
+          remoteJid: effectiveJid,
+          messageId,
+          direction: fromMe ? "outbound" : "inbound",
+          messageType: parsed.type,
+          content: parsed.content,
+          mediaUrl: null,
+          status: fromMe ? "sent" : "received",
+          timestamp,
+          senderJid,
+          senderName,
+          quotedMessageId: parsed.quotedMessageId ?? null,
+          quotedContent: parsed.quotedContent ?? null,
+          isEdited: false,
+          isDeleted: false,
+        };
+
+        const inserted = await whatsappRepository.insertMessage(record);
+        if (!inserted) continue;
+
+        const chat = await whatsappRepository.touchChat(
+          runtime.account.id,
+          effectiveJid,
+          {
+            lastMessageId: messageId,
+            lastMessageAt: timestamp,
+            unreadDelta: 0,
+            contactId: identity.contactId,
+            chatName: identity.chatName,
+            isGroup: identity.isGroup,
+            resolvedPhone: identity.resolvedPhone,
+            lidJid: identity.lidJid,
+          },
+        );
+        touchedChats.set(chat.id, chat);
+      } catch {
+        // Continue syncing remaining history messages.
+      }
+    }
+
+    for (const chat of touchedChats.values()) {
+      this.emit("whatsapp:chat:updated", {
+        accountId: runtime.account.id,
+        userId: runtime.account.userId,
+        chat,
+      });
+    }
   }
 
   private async handleMessagesUpsert(
