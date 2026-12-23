@@ -316,7 +316,12 @@ export function AppShell({
           {/* Trailing Actions */}
           <div className="flex items-center space-x-2 sm:space-x-3 shrink-0">
             <Link
-              href="/inbox"
+              href="/inbox?newChat=1"
+              onClick={() => {
+                if (typeof window !== "undefined") {
+                  window.dispatchEvent(new CustomEvent("crm:open-new-chat"));
+                }
+              }}
               className="bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 text-[14px] leading-5 font-semibold px-3 sm:px-4 py-2 rounded-lg flex items-center space-x-2 transition shadow-[0_0_20px_rgba(16,185,129,0.25)]"
             >
               <Plus className="w-4 h-4" />
