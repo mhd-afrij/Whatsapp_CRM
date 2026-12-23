@@ -1,524 +1,400 @@
 "use client";
 
-import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
-import type { CrmTask } from "@whatsapp-crm/shared";
-import {
-  Calendar as CalendarIcon,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  Filter,
-  List,
-  MessageSquare,
-  MoreVertical,
-  Plus,
-  X,
-} from "lucide-react";
+import * as React from "react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { AppShell } from "@/components/crm/AppShell";
-import { apiRequest } from "@/lib/api";
+import { useTasksStore } from "@/hooks/useTasksStore";
+import type { WorkspaceTask } from "@/lib/tasks-data";
+import {
+  addDays,
+  addMonths,
+  formatRangeLabel,
+} from "@/lib/tasks-utils";
+import { FilterBar } from "@/components/tasks/FilterBar";
+import { QuickAdd } from "@/components/tasks/QuickAdd";
+import { CalendarView } from "@/components/tasks/CalendarView";
+import { ListView } from "@/components/tasks/ListView";
+import {
+  DaySummary,
+  TaskDetailSheet,
+  TaskFormSheet,
+} from "@/components/tasks/SidePanel";
 import { cn } from "@/lib/utils";
 
-const TASK_TABS = [
-  "All Tasks (24)",
-  "My Tasks (8)",
-  "Upcoming (12)",
-  "Overdue (3)",
-  "Completed (45)",
-];
-
-const CALENDAR_DAYS = [
-  { day: 25, muted: true },
-  { day: 26, muted: true },
-  { day: 27, muted: true },
-  { day: 28, muted: true },
-  { day: 29, muted: true },
-  { day: 30, muted: false },
-  { day: 1, muted: false },
-  { day: 2, muted: false },
-  { day: 3, muted: false },
-  { day: 4, muted: false },
-  { day: 5, muted: false },
-  { day: 6, muted: false },
-  { day: 7, muted: false },
-  { day: 8, muted: false },
-  { day: 9, muted: false },
-  { day: 10, muted: false },
-  { day: 11, muted: false },
-  { day: 12, muted: false },
-  { day: 13, muted: false },
-  { day: 14, muted: false },
-  { day: 15, muted: false },
-  { day: 16, muted: false },
-  { day: 17, muted: false },
-  { day: 18, muted: false },
-  { day: 19, muted: false },
-  { day: 20, muted: false },
-  { day: 21, muted: false },
-  { day: 22, muted: false },
-  { day: 23, muted: false },
-  { day: 24, muted: false },
-  {
-    day: 25,
-    muted: false,
-    event: { label: "Follow up API demo", tone: "warning" as const },
-  },
-  {
-    day: 26,
-    muted: false,
-    event: { label: "Send contract PDF", tone: "danger" as const },
-  },
-  { day: 27, muted: false },
-  {
-    day: 28,
-    muted: false,
-    event: { label: "Q3 Review Call", tone: "info" as const },
-  },
-  { day: 29, muted: false },
-];
-
 export default function TasksPage() {
-  const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
-  const [activeTab, setActiveTab] = useState(TASK_TABS[0]);
-  const [tasks, setTasks] = useState<CrmTask[]>([]);
-  const [filterText, setFilterText] = useState("");
-  const [priorityFilter, setPriorityFilter] = useState("Priority: All");
-  const [modalOpen, setModalOpen] = useState(false);
+  const store = useTasksStore();
 
-  const [newTitle, setNewTitle] = useState("");
-  const [newCustomer, setNewCustomer] = useState("");
-  const [newPriority, setNewPriority] = useState<CrmTask["priority"]>("Medium");
+  const [formOpen, setFormOpen] = React.useState(false);
+  const [editingTask, setEditingTask] = React.useState<WorkspaceTask | null>(
+    null,
+  );
+  const [prefillDate, setPrefillDate] = React.useState("");
+  const [prefillTime, setPrefillTime] = React.useState("");
+  const [detailTaskId, setDetailTaskId] = React.useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] =
+    React.useState<WorkspaceTask | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    apiRequest<{ items: CrmTask[] }>("/api/v1/tasks")
-      .then((res) => {
-        if (active) setTasks(res.items);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
+  const detailTask = React.useMemo(
+    () => store.tasks.find((t) => t.id === detailTaskId) ?? null,
+    [detailTaskId, store.tasks],
+  );
+
+  const openNewTask = React.useCallback(
+    (dateKey = store.selectedDate, time = "") => {
+      setEditingTask(null);
+      setPrefillDate(dateKey);
+      setPrefillTime(time);
+      setFormOpen(true);
+    },
+    [store.selectedDate],
+  );
+
+  const navigatePeriod = React.useCallback(
+    (dir: -1 | 1) => {
+      if (store.calendarMode === "month") {
+        store.setAnchorDate((cur) => addMonths(cur, dir));
+      } else if (store.calendarMode === "week") {
+        store.setAnchorDate((cur) => addDays(cur, dir * 7));
+      } else {
+        store.setAnchorDate((cur) => addDays(cur, dir));
+        store.setSelectedDate((cur) => addDays(cur, dir));
+      }
+    },
+    [store],
+  );
+
+  // Global keyboard shortcuts: N = New task, T = Today, Escape = close sheets/dialogs
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if (e.key === "Escape") {
+        if (deleteTarget) setDeleteTarget(null);
+        else if (formOpen) setFormOpen(false);
+        else if (detailTaskId) setDetailTaskId(null);
+        return;
+      }
+
+      if (isInput || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === "n" || e.key === "N") {
+        e.preventDefault();
+        openNewTask(store.selectedDate, "");
+      } else if (e.key === "t" || e.key === "T") {
+        e.preventDefault();
+        store.setAnchorDate(store.todayKey);
+        store.setSelectedDate(store.todayKey);
+      }
     };
-  }, []);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [deleteTarget, detailTaskId, formOpen, openNewTask, store]);
 
-  async function toggleComplete(task: CrmTask) {
-    const nextCompleted = !task.completed;
-    setTasks((prev) =>
-      prev.map((t) =>
-        t.id === task.id ? { ...t, completed: nextCompleted } : t,
-      ),
-    );
-    await apiRequest(`/api/v1/tasks/${task.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ completed: nextCompleted }),
-    });
-  }
-
-  async function handleCreateTask(e: FormEvent) {
-    e.preventDefault();
-    if (!newTitle.trim() || !newCustomer.trim()) return;
-    const res = await apiRequest<{ item: CrmTask }>("/api/v1/tasks", {
-      method: "POST",
-      body: JSON.stringify({
-        title: newTitle,
-        customer: newCustomer,
-        priority: newPriority,
-      }),
-    });
-    setTasks((prev) => [res.item, ...prev]);
-    setNewTitle("");
-    setNewCustomer("");
-    setModalOpen(false);
-  }
-
-  const visibleTasks = tasks.filter((t) => {
-    const q = filterText.trim().toLowerCase();
-    const matchesText =
-      !q ||
-      t.title.toLowerCase().includes(q) ||
-      t.customer.toLowerCase().includes(q) ||
-      t.relatedLead.toLowerCase().includes(q);
-    const matchesPriority =
-      priorityFilter === "Priority: All" || t.priority === priorityFilter;
-    return matchesText && matchesPriority;
-  });
+  const rangeLabel = formatRangeLabel(
+    store.calendarMode,
+    store.anchorDate,
+    store.weekStartsOn,
+  );
 
   return (
-    <AppShell searchPlaceholder="Search tasks, leads, customers...">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-        <div>
-          <h1 className="text-[28px] leading-9 font-semibold text-on-surface">
-            Tasks &amp; Calendar
-          </h1>
-          <p className="text-[14px] leading-5 text-secondary-text">
-            Manage your operational follow-ups, synchronized WhatsApp chats, and
-            schedule milestones.
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="bg-surface border border-border rounded-lg p-1 flex items-center">
-            <button
-              type="button"
-              onClick={() => setViewMode("list")}
-              className={cn(
-                "px-3 py-1.5 rounded text-[14px] font-medium transition-all flex items-center gap-1.5",
-                viewMode === "list"
-                  ? "bg-primary text-on-primary"
-                  : "text-on-surface-variant hover:text-on-surface",
-              )}
+    <AppShell
+      searchPlaceholder="Search tasks or linked records..."
+      searchValue={store.filters.search}
+      onSearchChange={(val) =>
+        store.setFilters({ ...store.filters, search: val })
+      }
+    >
+      <div className="flex h-full min-h-0 flex-col gap-3 bg-[#0A0F14] text-[#EAF0F6]">
+        <header className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-[#EAF0F6]">
+              Tasks & Calendar
+            </h1>
+            <p className="mt-0.5 text-xs text-[#93A1B0]">
+              Track due, overdue, and upcoming follow-ups across contacts and
+              leads.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="View switch"
+              className="inline-flex rounded-[10px] border border-[#222D38] bg-[#111820] p-0.5"
             >
-              <List className="w-4 h-4" />
-              <span>List View</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("calendar")}
-              className={cn(
-                "px-3 py-1.5 rounded text-[14px] font-medium transition-all flex items-center gap-1.5",
-                viewMode === "calendar"
-                  ? "bg-primary text-on-primary"
-                  : "text-on-surface-variant hover:text-on-surface",
-              )}
-            >
-              <CalendarIcon className="w-4 h-4" />
-              <span>Calendar View</span>
-            </button>
-          </div>
-          <button
-            type="button"
-            onClick={() => setModalOpen(true)}
-            className="bg-primary text-on-primary px-4 py-2 rounded-lg text-[14px] font-medium flex items-center gap-2 hover:bg-primary-hover transition-all duration-200"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Create Task</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="flex items-center gap-2 border-b border-border mb-6 overflow-x-auto pb-2">
-        {TASK_TABS.map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            onClick={() => setActiveTab(tab)}
-            className={cn(
-              "px-4 py-2 border-b-2 text-[16px] leading-6 font-semibold whitespace-nowrap transition-colors",
-              activeTab === tab
-                ? "border-primary text-primary"
-                : "border-transparent text-on-surface-variant hover:text-on-surface",
-            )}
-          >
-            {tab}
-          </button>
-        ))}
-      </div>
-
-      {viewMode === "list" ? (
-        <div className="space-y-4">
-          <div className="bg-surface p-4 rounded-xl border border-border flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3 flex-1 min-w-[240px]">
-              <Filter className="w-4 h-4 text-outline shrink-0" />
-              <input
-                type="text"
-                value={filterText}
-                onChange={(e) => setFilterText(e.target.value)}
-                placeholder="Filter tasks by title, customer or lead..."
-                className="w-full bg-surface-container-low border border-border rounded-lg px-3 py-1.5 text-[14px] text-on-surface focus:outline-none focus:ring-1 focus:ring-primary"
-              />
-            </div>
-            <div className="flex items-center gap-3">
-              <select
-                value={priorityFilter}
-                onChange={(e) => setPriorityFilter(e.target.value)}
-                className="bg-surface-container-low border border-border rounded-lg px-3 py-1.5 text-[14px] text-on-surface focus:outline-none focus:ring-1 focus:ring-primary"
-              >
-                <option>Priority: All</option>
-                <option>Urgent</option>
-                <option>High</option>
-                <option>Medium</option>
-                <option>Low</option>
-              </select>
-              <select className="bg-surface-container-low border border-border rounded-lg px-3 py-1.5 text-[14px] text-on-surface focus:outline-none focus:ring-1 focus:ring-primary">
-                <option>Assignee: All Agents</option>
-                <option>Sarah Jenkins</option>
-                <option>David Ross</option>
-                <option>Elena Vance</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="bg-surface rounded-xl border border-border overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-start border-collapse">
-                <thead>
-                  <tr className="bg-surface-container-low border-b border-border text-[12px] text-secondary-text uppercase tracking-wider">
-                    <th className="p-4 font-medium w-12 text-center">
-                      <input
-                        type="checkbox"
-                        aria-label="Select all tasks"
-                        className="rounded border-border text-primary focus:ring-primary"
-                      />
-                    </th>
-                    <th className="p-4 font-medium">Task Title</th>
-                    <th className="p-4 font-medium">Customer</th>
-                    <th className="p-4 font-medium">Related Lead</th>
-                    <th className="p-4 font-medium">Assigned Agent</th>
-                    <th className="p-4 font-medium">Due Date</th>
-                    <th className="p-4 font-medium">Priority</th>
-                    <th className="p-4 font-medium text-end">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border text-[12px]">
-                  {visibleTasks.map((task) => (
-                    <tr
-                      key={task.id}
-                      className="hover:bg-surface-container-low transition-colors"
-                    >
-                      <td className="p-4 text-center">
-                        <input
-                          type="checkbox"
-                          checked={task.completed}
-                          onChange={() => void toggleComplete(task)}
-                          aria-label={`Mark ${task.title} complete`}
-                          className="rounded border-border text-primary focus:ring-primary"
-                        />
-                      </td>
-                      <td className="p-4">
-                        <div
-                          className={cn(
-                            "font-medium text-on-surface text-[14px]",
-                            task.completed && "line-through text-secondary-text",
-                          )}
-                        >
-                          {task.title}
-                        </div>
-                        <div className="text-secondary-text text-[13px]">
-                          {task.description}
-                        </div>
-                      </td>
-                      <td className="p-4">
-                        <div className="flex items-center gap-2">
-                          <div className="w-6 h-6 rounded-full bg-secondary-container flex items-center justify-center text-on-secondary-container font-bold text-[11px] shrink-0">
-                            {task.customerInitials}
-                          </div>
-                          <span>{task.customer}</span>
-                        </div>
-                      </td>
-                      <td className="p-4">
-                        <span className="bg-surface-container px-2.5 py-1 rounded-full text-on-surface-variant font-medium text-[12px] whitespace-nowrap">
-                          {task.relatedLead}
-                        </span>
-                      </td>
-                      <td className="p-4">
-                        <div className="flex items-center gap-1.5">
-                          <span className="w-6 h-6 rounded-full bg-primary/15 text-primary font-bold text-[10px] flex items-center justify-center shrink-0">
-                            {task.agentInitials}
-                          </span>
-                          <span className="whitespace-nowrap">{task.agent}</span>
-                        </div>
-                      </td>
-                      <td className="p-4">
-                        <span
-                          className={cn(
-                            "font-medium flex items-center gap-1 whitespace-nowrap",
-                            task.dueTone === "danger" && "text-danger",
-                            task.dueTone === "warning" && "text-warning",
-                            task.dueTone === "normal" && "text-secondary-text",
-                          )}
-                        >
-                          <Clock className="w-3.5 h-3.5" />
-                          {task.dueDate}
-                        </span>
-                      </td>
-                      <td className="p-4">
-                        <span
-                          className={cn(
-                            "px-2.5 py-1 rounded-full font-medium text-[12px] inline-block",
-                            task.priority === "Urgent" &&
-                              "bg-danger/10 text-danger",
-                            task.priority === "High" &&
-                              "bg-warning/10 text-warning",
-                            task.priority === "Medium" &&
-                              "bg-info/10 text-info",
-                            task.priority === "Low" &&
-                              "bg-success/10 text-success",
-                          )}
-                        >
-                          {task.priority}
-                        </span>
-                      </td>
-                      <td className="p-4 text-end">
-                        <div className="flex items-center justify-end gap-1">
-                          <button
-                            type="button"
-                            onClick={() => void toggleComplete(task)}
-                            className="p-1.5 rounded hover:bg-surface-container text-secondary-text hover:text-on-surface"
-                            title="Mark Complete"
-                          >
-                            <CheckCircle2 className="w-4 h-4" />
-                          </button>
-                          <Link
-                            href="/inbox"
-                            className="p-1.5 rounded hover:bg-surface-container text-secondary-text hover:text-on-surface"
-                            title="Open Chat"
-                          >
-                            <MessageSquare className="w-4 h-4" />
-                          </Link>
-                          <button
-                            type="button"
-                            className="p-1.5 rounded hover:bg-surface-container text-secondary-text hover:text-on-surface"
-                            title="More options"
-                          >
-                            <MoreVertical className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          <div className="bg-surface p-4 rounded-xl border border-border flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <h2 className="text-[20px] leading-7 font-semibold text-on-surface">
-                October 2023
-              </h2>
-              <div className="flex items-center gap-1">
+              {(["calendar", "list"] as const).map((vm) => (
                 <button
+                  key={vm}
                   type="button"
-                  aria-label="Previous month"
-                  className="p-1.5 rounded-lg border border-border hover:bg-surface-container text-on-surface-variant"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  className="px-3 py-1.5 rounded-lg border border-border hover:bg-surface-container text-[14px] font-medium"
-                >
-                  Today
-                </button>
-                <button
-                  type="button"
-                  aria-label="Next month"
-                  className="p-1.5 rounded-lg border border-border hover:bg-surface-container text-on-surface-variant"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-surface rounded-xl border border-border overflow-hidden">
-            <div className="grid grid-cols-7 border-b border-border bg-surface-container-low text-center text-[12px] font-medium text-secondary-text py-2.5">
-              <div>Mon</div>
-              <div>Tue</div>
-              <div>Wed</div>
-              <div>Thu</div>
-              <div>Fri</div>
-              <div>Sat</div>
-              <div>Sun</div>
-            </div>
-            <div className="grid grid-cols-7 auto-rows-fr divide-x divide-y divide-border text-[12px]">
-              {CALENDAR_DAYS.map((cell, idx) => (
-                <div
-                  key={`${cell.day}-${idx}`}
+                  aria-pressed={store.viewMode === vm}
+                  onClick={() => store.setViewMode(vm)}
                   className={cn(
-                    "min-h-[110px] p-2",
-                    cell.muted
-                      ? "bg-surface-bright text-secondary-text"
-                      : "bg-surface text-on-surface",
+                    "rounded-[8px] px-3 py-1.5 text-xs font-medium capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]",
+                    store.viewMode === vm
+                      ? "bg-[#1FD19A] text-[#04241A]"
+                      : "text-[#93A1B0] hover:text-[#EAF0F6]",
                   )}
                 >
-                  <span className="font-medium text-secondary-text">
-                    {cell.day}
-                  </span>
-                  {cell.event && (
-                    <div
-                      className={cn(
-                        "mt-1 text-[12px] px-2 py-1 rounded truncate font-medium",
-                        cell.event.tone === "warning" &&
-                          "bg-warning/10 text-warning",
-                        cell.event.tone === "danger" &&
-                          "bg-danger/10 text-danger",
-                        cell.event.tone === "info" && "bg-info/10 text-info",
-                      )}
-                    >
-                      {cell.event.label}
-                    </div>
-                  )}
-                </div>
+                  {vm}
+                </button>
               ))}
             </div>
-          </div>
-        </div>
-      )}
 
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-xl max-w-md w-full p-6 space-y-4 shadow-lg">
-            <div className="flex items-center justify-between">
-              <h2 className="text-[18px] font-bold text-on-surface">
-                Create Task
-              </h2>
+            <div className="flex items-center gap-1 rounded-[10px] border border-[#222D38] bg-[#111820] px-1.5 py-1">
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
-                className="p-1 rounded hover:bg-surface-container"
+                onClick={() => {
+                  store.setAnchorDate(store.todayKey);
+                  store.setSelectedDate(store.todayKey);
+                }}
+                className="rounded-[6px] px-2 py-1 text-xs font-medium text-[#EAF0F6] hover:bg-[#16202A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
               >
-                <X className="w-4 h-4" />
+                Today
+              </button>
+              <button
+                type="button"
+                aria-label="Previous period"
+                onClick={() => navigatePeriod(-1)}
+                className="rounded-[6px] p-1 text-[#93A1B0] hover:bg-[#16202A] hover:text-[#EAF0F6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
+              >
+                <ChevronLeft className="size-4" />
+              </button>
+              <span
+                data-testid="calendar-range-label"
+                className="min-w-[132px] text-center text-xs font-medium text-[#EAF0F6] tabular-nums"
+              >
+                {rangeLabel}
+              </span>
+              <button
+                type="button"
+                aria-label="Next period"
+                onClick={() => navigatePeriod(1)}
+                className="rounded-[6px] p-1 text-[#93A1B0] hover:bg-[#16202A] hover:text-[#EAF0F6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
+              >
+                <ChevronRight className="size-4" />
               </button>
             </div>
-            <form onSubmit={handleCreateTask} className="space-y-3">
-              <input
-                required
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                placeholder="Task Title"
-                className="w-full px-3 py-2 border border-border rounded-lg text-[14px]"
-              />
-              <input
-                required
-                value={newCustomer}
-                onChange={(e) => setNewCustomer(e.target.value)}
-                placeholder="Customer Name"
-                className="w-full px-3 py-2 border border-border rounded-lg text-[14px]"
-              />
-              <select
-                value={newPriority}
-                onChange={(e) =>
-                  setNewPriority(e.target.value as CrmTask["priority"])
+
+            <button
+              type="button"
+              onClick={() =>
+                store.setWeekStartsOn((w) =>
+                  w === "monday" ? "sunday" : "monday",
+                )
+              }
+              title="Toggle week start day"
+              className="h-9 rounded-[10px] border border-[#222D38] bg-[#111820] px-2.5 text-xs text-[#93A1B0] hover:text-[#EAF0F6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
+            >
+              Week: {store.weekStartsOn === "monday" ? "Mon" : "Sun"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openNewTask(store.selectedDate, "")}
+              className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-[#1FD19A] px-3.5 text-xs font-semibold text-[#04241A] hover:bg-[#19B987] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+              New task
+            </button>
+          </div>
+        </header>
+
+        <FilterBar
+          filters={store.filters}
+          onChange={store.setFilters}
+          assignees={store.assignees}
+          counts={store.counts}
+        />
+
+        <QuickAdd
+          todayKey={store.todayKey}
+          assignees={store.assignees}
+          onAdd={(parsed) => {
+            store.createTask(parsed);
+          }}
+        />
+
+        <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+          {store.viewMode === "calendar" ? (
+            <>
+              <CalendarView
+                mode={store.calendarMode}
+                onModeChange={store.setCalendarMode}
+                weekStartsOn={store.weekStartsOn}
+                anchorDate={store.anchorDate}
+                selectedDate={store.selectedDate}
+                todayKey={store.todayKey}
+                tasks={store.filteredTasks}
+                assignees={store.assignees}
+                onSelectDate={(dk) => store.setSelectedDate(dk)}
+                onPrefillNewTask={(dk, tm) => openNewTask(dk, tm ?? "")}
+                onSelectTask={(id) => setDetailTaskId(id)}
+                onRescheduleTask={(id, dk, tm) =>
+                  store.rescheduleTask(id, dk, tm)
                 }
-                className="w-full px-3 py-2 border border-border rounded-lg text-[14px]"
-              >
-                <option value="Urgent">Urgent</option>
-                <option value="High">High</option>
-                <option value="Medium">Medium</option>
-                <option value="Low">Low</option>
-              </select>
-              <div className="flex justify-end gap-2 pt-2">
+              />
+              <DaySummary
+                selectedDate={store.selectedDate}
+                todayKey={store.todayKey}
+                tasks={store.filteredTasks}
+                assignees={store.assignees}
+                onSelectTask={(id) => setDetailTaskId(id)}
+                onToggleComplete={(id) => store.completeTask(id)}
+                onNewTaskForDay={(dk) => openNewTask(dk, "")}
+              />
+            </>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <ListView
+                tasks={store.filteredTasks}
+                todayKey={store.todayKey}
+                assignees={store.assignees}
+                onToggleComplete={(id) => store.completeTask(id)}
+                onSelectTask={(id) => setDetailTaskId(id)}
+                onEditTask={(t) => {
+                  setEditingTask(t);
+                  setFormOpen(true);
+                }}
+                onDuplicateTask={(t) => {
+                  store.createTask({
+                    title: `${t.title} (copy)`,
+                    description: t.description,
+                    dueDate: t.dueDate,
+                    dueTime: t.dueTime,
+                    priority: t.priority,
+                    assigneeId: t.assigneeId,
+                    linked: t.linked,
+                    reminder: t.reminder,
+                    recurrence: t.recurrence,
+                  });
+                }}
+                onRescheduleToday={(id) =>
+                  store.rescheduleTask(id, store.todayKey)
+                }
+                onReassignTask={(id, assigneeId) =>
+                  store.updateTask(id, { assigneeId })
+                }
+                onRequestDelete={(t) => setDeleteTarget(t)}
+                onRetrySave={(id) => store.retrySave(id)}
+                onDiscardUnsaved={(id) => store.discardUnsaved(id)}
+              />
+            </div>
+          )}
+        </div>
+
+        <TaskFormSheet
+          key={`${editingTask?.id ?? "new"}-${prefillDate}-${prefillTime}-${formOpen ? "open" : "closed"}`}
+          open={formOpen}
+          initialTask={editingTask}
+          prefillDate={prefillDate}
+          prefillTime={prefillTime}
+          assignees={store.assignees}
+          linkedOptions={store.linkedOptions}
+          onClose={() => setFormOpen(false)}
+          onSubmit={(data) => {
+            if (editingTask) {
+              store.updateTask(editingTask.id, data);
+            } else {
+              store.createTask(data);
+            }
+          }}
+        />
+
+        <TaskDetailSheet
+          task={detailTask}
+          todayKey={store.todayKey}
+          assignees={store.assignees}
+          activities={store.activities}
+          onClose={() => setDetailTaskId(null)}
+          onEdit={(t) => {
+            setDetailTaskId(null);
+            setEditingTask(t);
+            setFormOpen(true);
+          }}
+          onToggleComplete={(id) => store.completeTask(id)}
+          onAddSubtask={(id, title) => store.addSubtask(id, title)}
+          onToggleSubtask={(id, sid) => store.toggleSubtask(id, sid)}
+          onRemoveSubtask={(id, sid) => store.removeSubtask(id, sid)}
+          onAddComment={(id, body) => store.addComment(id, body)}
+        />
+
+        {deleteTarget && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirm delete task"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          >
+            <div className="w-full max-w-sm rounded-[12px] border border-[#222D38] bg-[#111820] p-5 text-[#EAF0F6] shadow-2xl">
+              <h2 className="text-sm font-semibold">Delete task?</h2>
+              <p className="mt-1.5 text-xs text-[#93A1B0]">
+                Deleting &ldquo;{deleteTarget.title}&rdquo; will permanently
+                remove the task and its reminders.
+              </p>
+              <div className="mt-4 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="px-4 py-2 border border-border rounded-lg text-[13px]"
+                  onClick={() => setDeleteTarget(null)}
+                  className="rounded-[8px] border border-[#222D38] px-3 py-1.5 text-xs text-[#93A1B0] hover:text-[#EAF0F6]"
                 >
                   Cancel
                 </button>
                 <button
-                  type="submit"
-                  className="px-4 py-2 bg-primary text-white rounded-lg text-[13px] font-medium hover:bg-primary-hover"
+                  type="button"
+                  onClick={() => {
+                    store.deleteTask(deleteTarget.id);
+                    setDeleteTarget(null);
+                  }}
+                  className="rounded-[8px] bg-[#FF8A8F] px-3 py-1.5 text-xs font-semibold text-[#04241A]"
                 >
-                  Save Task
+                  Delete
                 </button>
               </div>
-            </form>
+            </div>
           </div>
+        )}
+
+        {store.undoState && (
+          <div className="pointer-events-none fixed inset-x-0 bottom-5 z-50 flex justify-center px-4">
+            <div
+              role="status"
+              className="pointer-events-auto flex items-center gap-3 rounded-[12px] border border-[#344453] bg-[#111820] px-4 py-2.5 text-xs text-[#EAF0F6] shadow-xl"
+            >
+              <span>
+                <strong className="font-semibold">
+                  {store.undoState.taskTitle}
+                </strong>{" "}
+                marked done
+              </span>
+              <button
+                type="button"
+                onClick={store.undoComplete}
+                className="rounded-[8px] bg-[#1FD19A] px-2.5 py-1 font-semibold text-[#04241A] hover:bg-[#19B987]"
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss undo"
+                onClick={store.dismissUndo}
+                className="text-[#93A1B0] hover:text-[#EAF0F6]"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div aria-live="polite" aria-atomic="true" className="sr-only">
+          {store.announcement}
         </div>
-      )}
+      </div>
     </AppShell>
   );
 }
