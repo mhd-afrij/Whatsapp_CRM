@@ -9,6 +9,7 @@ import {
   WHATSAPP_MEDIA_BUCKET,
   WhatsAppMediaService,
 } from "./whatsapp-media.service";
+import { webmToOggOpus } from "./webm-to-ogg";
 import { whatsappRepository } from "./whatsapp.repository";
 
 const ALEX = {
@@ -210,6 +211,50 @@ describe("WhatsApp Infrastructure: Account Locks & Private Media Storage", () =>
       });
       expect(signed.expiresIn).toBe(180);
       expect(signed.signedUrl).toContain("ttl=180");
+    });
+
+    it("normalizes parameterized audio MIME types such as audio/ogg; codecs=opus", async () => {
+      const svc = new WhatsAppMediaService();
+      const stored = await svc.uploadMedia({
+        organizationId: "org-1",
+        accountId: "acc-1",
+        chatId: "inbound",
+        userId: ALEX.id,
+        fileName: "voice-1",
+        mimeType: "audio/ogg; codecs=opus",
+        buffer: Buffer.from("opus-bytes"),
+      });
+      expect(stored.mimeType).toBe("audio/ogg");
+      expect(stored.storagePath).toMatch(/\.ogg$/);
+    });
+
+    it("remuxes WebM Opus audio into Ogg Opus and returns null for non-WebM input", () => {
+      expect(webmToOggOpus(Buffer.from("not-webm"))).toBeNull();
+
+      const el = (idBytes: number[], payload: Buffer): Buffer => {
+        const len = payload.length;
+        const sizeByte = 0x80 | len;
+        return Buffer.concat([Buffer.from(idBytes), Buffer.from([sizeByte]), payload]);
+      };
+      const ebmlHeader = el([0x1a, 0x45, 0xdf, 0xa3], el([0x42, 0x82], Buffer.from("webm")));
+      const codecId = el([0x86], Buffer.from("A_OPUS"));
+      const channels = el([0x9f], Buffer.from([1]));
+      const audioEl = el([0xe1], channels);
+      const trackEntry = el([0xae], Buffer.concat([codecId, audioEl]));
+      const tracks = el([0x16, 0x54, 0xae, 0x6b], trackEntry);
+      const simpleBlock = el(
+        [0xa3],
+        Buffer.from([0x81, 0x00, 0x00, 0x80, 0xf8, 0x01, 0x02, 0x03]),
+      );
+      const cluster = el([0x1f, 0x43, 0xb6, 0x75], simpleBlock);
+      const segment = el([0x18, 0x53, 0x80, 0x67], Buffer.concat([tracks, cluster]));
+      const webm = Buffer.concat([ebmlHeader, segment]);
+
+      const ogg = webmToOggOpus(webm);
+      expect(ogg).not.toBeNull();
+      expect(ogg!.subarray(0, 4).toString("ascii")).toBe("OggS");
+      expect(ogg!.includes(Buffer.from("OpusHead"))).toBe(true);
+      expect(ogg!.includes(Buffer.from("OpusTags"))).toBe(true);
     });
   });
 });

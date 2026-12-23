@@ -54,6 +54,28 @@ export interface ChatListOptions {
 
 export const DEFAULT_ORGANIZATION_ID = "00000000-0000-4000-8000-000000000100";
 
+const STATUS_RANK: Record<string, number> = {
+  queued: 1,
+  pending: 1,
+  failed: 1,
+  sent: 2,
+  received: 2,
+  delivered: 3,
+  read: 4,
+};
+
+function canTransitionStatus(current: string, next: string): boolean {
+  const curNorm = current.trim().toLowerCase();
+  const nextNorm = next.trim().toLowerCase();
+  if (curNorm === nextNorm) return true;
+  const curRank = STATUS_RANK[curNorm] ?? 0;
+  const nextRank = STATUS_RANK[nextNorm] ?? 0;
+  // Never downgrade READ -> DELIVERED/SENT/PENDING, and never overwrite SENT+ with FAILED.
+  if (nextRank < curRank) return false;
+  if (nextNorm === "failed" && curRank >= 2) return false;
+  return true;
+}
+
 export class WhatsAppRepository {
   private memAccounts = new Map<string, WhatsAppAccountRecord>();
   private memSessions = new Map<string, WhatsAppSessionRow>();
@@ -285,6 +307,34 @@ export class WhatsAppRepository {
     return localMatch?.id ?? null;
   }
 
+  async findOrCreateContactForPhone(params: {
+    phone: string;
+    name?: string | null;
+  }): Promise<string | null> {
+    const digits = normalizePhoneDigits(params.phone);
+    if (digits.length < 7) return null;
+
+    const existingId = await this.findContactIdByPhone(digits);
+    if (existingId) return existingId;
+
+    const formattedPhone = `+${digits}`;
+    const displayName = params.name?.trim() || formattedPhone;
+    const created = await crmRepository.createContact({
+      name: displayName,
+      role: "",
+      company: "",
+      phone: formattedPhone,
+      email: "",
+      location: "",
+      tags: ["WhatsApp"],
+      agent: "Unassigned",
+      leadStatus: "New Lead",
+      companySize: "",
+      contractValue: "",
+    });
+    return created.id;
+  }
+
   async insertMessage(msg: WhatsAppMessageRecord): Promise<boolean> {
     const list = this.memMessages.get(msg.accountId) || [];
     if (list.some((m) => m.messageId === msg.messageId)) {
@@ -334,7 +384,19 @@ export class WhatsAppRepository {
   async updateMessage(
     accountId: string,
     id: string,
-    updates: Partial<Pick<WhatsAppMessageRecord, "messageId" | "status" | "content" | "mediaUrl">>,
+    updates: Partial<
+      Pick<
+        WhatsAppMessageRecord,
+        | "messageId"
+        | "status"
+        | "content"
+        | "mediaUrl"
+        | "sentAt"
+        | "deliveredAt"
+        | "readAt"
+        | "statusUpdatedAt"
+      >
+    >,
   ): Promise<WhatsAppMessageRecord | null> {
     const list = this.memMessages.get(accountId) || [];
     let target = list.find((m) => m.id === id || m.messageId === id);
@@ -362,6 +424,14 @@ export class WhatsAppRepository {
       if (updates.status !== undefined) dbPatch.status = updates.status;
       if (updates.content !== undefined) dbPatch.content = updates.content;
       if (updates.mediaUrl !== undefined) dbPatch.media_url = updates.mediaUrl;
+      if (updates.sentAt !== undefined) dbPatch.sent_at = updates.sentAt;
+      if (updates.deliveredAt !== undefined) {
+        dbPatch.delivered_at = updates.deliveredAt;
+      }
+      if (updates.readAt !== undefined) dbPatch.read_at = updates.readAt;
+      if (updates.statusUpdatedAt !== undefined) {
+        dbPatch.status_updated_at = updates.statusUpdatedAt;
+      }
       const { error } = await supabase
         .from("whatsapp_messages")
         .update(dbPatch)
@@ -378,8 +448,36 @@ export class WhatsAppRepository {
     accountId: string,
     messageId: string,
     status: string,
+    eventTimestamp?: string,
   ): Promise<WhatsAppMessageRecord | null> {
-    return this.updateMessage(accountId, messageId, { status });
+    const existing = await this.updateMessage(accountId, messageId, {});
+    if (!existing) return null;
+
+    const normalizedNext = status.trim().toLowerCase();
+    if (!canTransitionStatus(existing.status, normalizedNext)) {
+      return existing;
+    }
+
+    const nowIso = eventTimestamp || new Date().toISOString();
+    const patch: Partial<WhatsAppMessageRecord> = {
+      status: normalizedNext,
+      statusUpdatedAt: nowIso,
+    };
+
+    if (normalizedNext === "sent" && !existing.sentAt) {
+      patch.sentAt = nowIso;
+    }
+    if (normalizedNext === "delivered") {
+      if (!existing.sentAt) patch.sentAt = existing.timestamp || nowIso;
+      if (!existing.deliveredAt) patch.deliveredAt = nowIso;
+    }
+    if (normalizedNext === "read") {
+      if (!existing.sentAt) patch.sentAt = existing.timestamp || nowIso;
+      if (!existing.deliveredAt) patch.deliveredAt = nowIso;
+      if (!existing.readAt) patch.readAt = nowIso;
+    }
+
+    return this.updateMessage(accountId, messageId, patch);
   }
 
   async listMessages(
@@ -596,6 +694,19 @@ export class WhatsAppRepository {
       chat.unreadCount = Math.max(0, chat.unreadCount + updates.unreadDelta);
     } else if (updates.incrementUnread) chat.unreadCount += 1;
 
+    const isGroupChat = Boolean(chat.isGroup) || effectiveJid.endsWith("@g.us");
+    const chatPhone =
+      chat.resolvedPhone ||
+      (effectiveJid.endsWith("@s.whatsapp.net")
+        ? effectiveJid.replace(/@s\.whatsapp\.net$/, "")
+        : "");
+    if (!chat.contactId && !isGroupChat && chatPhone) {
+      chat.contactId = await this.findOrCreateContactForPhone({
+        phone: chatPhone,
+        name: chat.chatName ?? null,
+      }).catch(() => null);
+    }
+
     if (supabase) {
       const organizationId =
         chat.organizationId ??
@@ -652,7 +763,31 @@ export class WhatsAppRepository {
       if (error) {
         throw new AppError(500, "db_error", "Failed to load WhatsApp chats");
       }
-      return (data ?? []).map(this.mapChat);
+      const mapped = (data ?? []).map(this.mapChat);
+      for (const chat of mapped) {
+        const isGroupChat =
+          Boolean(chat.isGroup) || chat.remoteJid.endsWith("@g.us");
+        const chatPhone =
+          chat.resolvedPhone ||
+          (chat.remoteJid.endsWith("@s.whatsapp.net")
+            ? chat.remoteJid.replace(/@s\.whatsapp\.net$/, "")
+            : "");
+        if (!chat.contactId && !isGroupChat && chatPhone) {
+          const linkedId = await this.findOrCreateContactForPhone({
+            phone: chatPhone,
+            name: chat.chatName ?? null,
+          }).catch(() => null);
+          if (linkedId) {
+            chat.contactId = linkedId;
+            await supabase
+              .from("whatsapp_chats")
+              .update({ contact_id: linkedId })
+              .eq("id", chat.id)
+              .is("contact_id", null);
+          }
+        }
+      }
+      return mapped;
     }
 
     const list = [...(this.memChats.get(accountId) || [])].sort((a, b) =>
@@ -788,7 +923,90 @@ export class WhatsAppRepository {
   }
 
   async getMediaRecord(id: string): Promise<WhatsAppMediaRecord | null> {
-    return this.memMedia.get(id) ?? null;
+    const cached = this.memMedia.get(id);
+    if (cached) return cached;
+
+    const supabase = this.db();
+    if (!supabase) return null;
+
+    const { data: msgRow } = await supabase
+      .from("whatsapp_messages")
+      .select("account_id, organization_id, content, created_at")
+      .ilike("media_url", `%/media/${id}%`)
+      .limit(1)
+      .maybeSingle();
+
+    if (!msgRow?.account_id) return null;
+
+    const orgId =
+      typeof msgRow.organization_id === "string" && msgRow.organization_id
+        ? msgRow.organization_id
+        : await this.resolveOrganizationIdForAccount(msgRow.account_id);
+    const prefix = `${orgId}/${msgRow.account_id}`;
+
+    const { data: chatDirs } = await supabase.storage
+      .from("whatsapp-media")
+      .list(prefix, { limit: 100 });
+
+    const extToMime: Record<string, string> = {
+      jpg: "image/jpeg",
+      jpeg: "image/jpeg",
+      png: "image/png",
+      webp: "image/webp",
+      gif: "image/gif",
+      mp4: "video/mp4",
+      webm: "video/webm",
+      ogg: "audio/ogg",
+      mp3: "audio/mpeg",
+      m4a: "audio/mp4",
+      weba: "audio/webm",
+      wav: "audio/wav",
+      pdf: "application/pdf",
+      doc: "application/msword",
+      docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      txt: "text/plain",
+    };
+
+    for (const dir of chatDirs ?? []) {
+      if (!dir?.name) continue;
+      const folder = `${prefix}/${dir.name}`;
+      const { data: files } = await supabase.storage
+        .from("whatsapp-media")
+        .list(folder, { limit: 50, search: id });
+      const match = (files ?? []).find((f) => f.name.startsWith(`${id}.`));
+      if (!match) continue;
+
+      const ext = match.name.split(".").pop()?.toLowerCase() ?? "";
+      const meta = (match.metadata ?? {}) as Record<string, unknown>;
+      const mimeType =
+        typeof meta.mimetype === "string" && meta.mimetype
+          ? meta.mimetype
+          : (extToMime[ext] ?? "application/octet-stream");
+      const size = typeof meta.size === "number" ? meta.size : 0;
+
+      const reconstructed: WhatsAppMediaRecord = {
+        id,
+        organizationId: orgId,
+        accountId: msgRow.account_id,
+        userId: "",
+        fileName:
+          typeof msgRow.content === "string" && msgRow.content
+            ? msgRow.content
+            : match.name,
+        mimeType,
+        size,
+        storagePath: `${folder}/${match.name}`,
+        status: "ready",
+        createdAt:
+          typeof msgRow.created_at === "string"
+            ? msgRow.created_at
+            : new Date().toISOString(),
+      };
+      this.memMedia.set(id, reconstructed);
+      return reconstructed;
+    }
+
+    return null;
   }
 
   async enqueueOutbox(
@@ -958,6 +1176,12 @@ export class WhatsAppRepository {
       mediaUrl: row.media_url ? String(row.media_url) : null,
       status: String(row.status ?? "pending"),
       timestamp: String(row.timestamp),
+      ...(row.sent_at ? { sentAt: String(row.sent_at) } : {}),
+      ...(row.delivered_at ? { deliveredAt: String(row.delivered_at) } : {}),
+      ...(row.read_at ? { readAt: String(row.read_at) } : {}),
+      ...(row.status_updated_at
+        ? { statusUpdatedAt: String(row.status_updated_at) }
+        : {}),
       ...(row.sender_jid ? { senderJid: String(row.sender_jid) } : {}),
       ...(row.sender_name ? { senderName: String(row.sender_name) } : {}),
       ...(row.quoted_message_id

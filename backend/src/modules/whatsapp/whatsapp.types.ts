@@ -33,6 +33,10 @@ export interface WhatsAppMessageRecord {
   mediaUrl: string | null;
   status: string;
   timestamp: string;
+  sentAt?: string | null;
+  deliveredAt?: string | null;
+  readAt?: string | null;
+  statusUpdatedAt?: string | null;
   senderJid?: string | null;
   senderName?: string | null;
   quotedMessageId?: string | null;

@@ -19,6 +19,7 @@ import {
 } from "./whatsapp.repository";
 import { DEFAULT_ORGANIZATION_ID } from "../settings/settings.service";
 import { whatsappMediaService } from "./whatsapp-media.service";
+import { webmToOggOpus } from "./webm-to-ogg";
 import { normalizePhoneDigits } from "./phone";
 import {
   formatPhoneDisplay,
@@ -78,11 +79,20 @@ const QR_TTL_MS = 60_000;
 const RESTORE_CONCURRENCY = 3;
 
 const RECEIPT_STATUSES: Record<number, string> = {
+  0: "failed",
+  1: "pending",
   2: "sent",
   3: "delivered",
   4: "read",
   5: "read",
 };
+
+function receiptEpochToIso(raw: unknown): string | undefined {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  const ms = num > 1_000_000_000_000 ? num : num * 1000;
+  return new Date(ms).toISOString();
+}
 
 function phoneFromJid(jid: string): string {
   return (jid.split("@")[0] ?? "").split(":")[0]?.replace(/\D/g, "") ?? "";
@@ -838,6 +848,13 @@ export class WhatsAppManager extends EventEmitter {
         ? await whatsappRepository.findContactIdByPhone(phoneFromJid(jid))
         : null;
 
+    const defaultContent =
+      params.messageType === "voice"
+        ? "Voice note"
+        : params.messageType === "audio"
+          ? "Audio"
+          : params.fileName;
+
     const recordId = randomUUID();
     const record: WhatsAppMessageRecord = {
       id: recordId,
@@ -847,12 +864,32 @@ export class WhatsAppManager extends EventEmitter {
       messageId: `local:${recordId}`,
       direction: "outbound",
       messageType: params.messageType,
-      content: params.caption?.trim() || params.fileName,
+      content: params.caption?.trim() || defaultContent,
       mediaUrl: params.mediaUrl ?? null,
       status: "sending",
       timestamp: new Date().toISOString(),
     };
     await whatsappRepository.insertMessage(record);
+
+    let outgoingAudioBuffer = params.buffer;
+    let outgoingAudioMime = params.mimeType;
+    if (params.messageType === "audio" || params.messageType === "voice") {
+      if (
+        outgoingAudioMime.startsWith("audio/webm") ||
+        outgoingAudioMime.startsWith("video/webm")
+      ) {
+        const ogg = webmToOggOpus(outgoingAudioBuffer);
+        if (ogg) {
+          outgoingAudioBuffer = ogg;
+          outgoingAudioMime = "audio/ogg; codecs=opus";
+        }
+      } else if (
+        params.messageType === "voice" &&
+        outgoingAudioMime.startsWith("audio/ogg")
+      ) {
+        outgoingAudioMime = "audio/ogg; codecs=opus";
+      }
+    }
 
     const payload =
       params.messageType === "image"
@@ -861,8 +898,8 @@ export class WhatsAppManager extends EventEmitter {
           ? { video: params.buffer, caption: params.caption || undefined }
           : params.messageType === "audio" || params.messageType === "voice"
             ? {
-                audio: params.buffer,
-                mimetype: params.mimeType,
+                audio: outgoingAudioBuffer,
+                mimetype: outgoingAudioMime,
                 ptt: params.messageType === "voice",
               }
             : {
@@ -1641,25 +1678,30 @@ export class WhatsAppManager extends EventEmitter {
       const messageId = item?.key?.id;
       if (typeof messageId !== "string") continue;
       const rec = item?.receipt;
-      const status = rec?.readTimestamp
-        ? "read"
-        : rec?.receiptTimestamp
-          ? "delivered"
-          : null;
+      const status =
+        rec?.readTimestamp || rec?.playedTimestamp
+          ? "read"
+          : rec?.receiptTimestamp
+            ? "delivered"
+            : null;
       if (!status) continue;
+      const eventTimestamp =
+        receiptEpochToIso(rec?.readTimestamp ?? rec?.playedTimestamp) ??
+        receiptEpochToIso(rec?.receiptTimestamp);
 
       try {
         const message = await whatsappRepository.updateMessageStatus(
           runtime.account.id,
           messageId,
           status,
+          eventTimestamp,
         );
         if (!message) continue;
         this.emit("whatsapp:message:updated", {
           accountId: runtime.account.id,
           userId: runtime.account.userId,
           message,
-          status,
+          status: message.status,
         });
       } catch (error) {
         console.error(
@@ -1684,19 +1726,23 @@ export class WhatsAppManager extends EventEmitter {
           ? RECEIPT_STATUSES[numericStatus]
           : undefined;
       if (!status) continue;
+      const eventTimestamp = receiptEpochToIso(
+        update?.update?.messageTimestamp,
+      );
 
       try {
         const message = await whatsappRepository.updateMessageStatus(
           runtime.account.id,
           messageId,
           status,
+          eventTimestamp,
         );
         if (!message) continue;
         this.emit("whatsapp:message:updated", {
           accountId: runtime.account.id,
           userId: runtime.account.userId,
           message,
-          status,
+          status: message.status,
         });
       } catch (error) {
         console.error(

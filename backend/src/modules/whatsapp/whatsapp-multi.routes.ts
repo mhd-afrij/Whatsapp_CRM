@@ -843,11 +843,44 @@ whatsappMultiRouter.get(
       return;
     }
     response.setHeader("Content-Type", record.mimeType);
+    response.setHeader("Accept-Ranges", "bytes");
     response.setHeader("Cache-Control", "private, max-age=300");
     response.setHeader(
       "Content-Disposition",
       `inline; filename="${record.fileName.replace(/"/g, "")}"`,
     );
+
+    const rangeHeader = request.headers.range;
+    if (typeof rangeHeader === "string" && rangeHeader.startsWith("bytes=")) {
+      const [rawStart, rawEnd] = rangeHeader.slice(6).split("-");
+      const total = buffer.length;
+      const start = rawStart ? Number.parseInt(rawStart, 10) : 0;
+      const end = rawEnd ? Number.parseInt(rawEnd, 10) : total - 1;
+      if (
+        !Number.isFinite(start) ||
+        !Number.isFinite(end) ||
+        start < 0 ||
+        start >= total ||
+        start > end
+      ) {
+        response.status(416);
+        response.setHeader("Content-Range", `bytes */${total}`);
+        response.end();
+        return;
+      }
+      const clampedEnd = Math.min(end, total - 1);
+      const chunk = buffer.subarray(start, clampedEnd + 1);
+      response.status(206);
+      response.setHeader(
+        "Content-Range",
+        `bytes ${start}-${clampedEnd}/${total}`,
+      );
+      response.setHeader("Content-Length", String(chunk.length));
+      response.send(chunk);
+      return;
+    }
+
+    response.setHeader("Content-Length", String(buffer.length));
     response.send(buffer);
   },
 );

@@ -5,6 +5,7 @@ import {
   isSupabaseAdminConfigured,
 } from "../../config/supabase";
 import { AppError } from "../auth/errors";
+import { webmToOggOpus } from "./webm-to-ogg";
 import { whatsappRepository } from "./whatsapp.repository";
 import type { WhatsAppMediaRecord } from "./whatsapp.types";
 
@@ -21,15 +22,22 @@ const MIME_TO_EXT: Record<string, string> = {
   "video/mp4": "mp4",
   "video/webm": "webm",
   "audio/ogg": "ogg",
+  "audio/opus": "ogg",
   "audio/mpeg": "mp3",
   "audio/mp4": "m4a",
   "audio/webm": "weba",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
   "application/pdf": "pdf",
   "application/msword": "doc",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
     "docx",
   "text/plain": "txt",
 };
+
+export function normalizeWhatsAppMime(mimeType: string): string {
+  return mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+}
 
 const SAFE_SEGMENT = /^[a-zA-Z0-9_-]{1,128}$/;
 
@@ -43,7 +51,7 @@ function assertSafeSegment(value: string, label: string): string {
 export function isAllowedWhatsAppMime(mimeType: string): boolean {
   return Object.prototype.hasOwnProperty.call(
     MIME_TO_EXT,
-    mimeType.toLowerCase(),
+    normalizeWhatsAppMime(mimeType),
   );
 }
 
@@ -58,7 +66,7 @@ export function buildWhatsAppMediaPath(params: {
   const acc = assertSafeSegment(params.accountId, "accountId");
   const chat = assertSafeSegment(params.chatId, "chatId");
   const media = assertSafeSegment(params.mediaId, "mediaId");
-  const ext = MIME_TO_EXT[params.mimeType.toLowerCase()];
+  const ext = MIME_TO_EXT[normalizeWhatsAppMime(params.mimeType)];
   if (!ext) {
     throw new AppError(400, "invalid_media", "Unsupported media MIME type");
   }
@@ -94,8 +102,23 @@ export class WhatsAppMediaService {
     buffer?: Buffer;
     size?: number;
   }): Promise<WhatsAppMediaRecord> {
-    const size = input.buffer ? input.buffer.length : (input.size ?? 0);
-    this.validateBinary(input.mimeType, size);
+    let normalizedMime = normalizeWhatsAppMime(input.mimeType);
+    let effectiveBuffer = input.buffer;
+    let effectiveFileName = input.fileName;
+    if (
+      effectiveBuffer &&
+      (normalizedMime === "audio/webm" || normalizedMime === "video/webm")
+    ) {
+      const ogg = webmToOggOpus(effectiveBuffer);
+      if (ogg) {
+        effectiveBuffer = ogg;
+        normalizedMime = "audio/ogg";
+        effectiveFileName = input.fileName.replace(/\.(webm|weba)$/i, ".ogg");
+      }
+    }
+
+    const size = effectiveBuffer ? effectiveBuffer.length : (input.size ?? 0);
+    this.validateBinary(normalizedMime, size);
 
     const mediaId = randomUUID();
     const storagePath = buildWhatsAppMediaPath({
@@ -103,16 +126,16 @@ export class WhatsAppMediaService {
       accountId: input.accountId,
       chatId: input.chatId,
       mediaId,
-      mimeType: input.mimeType,
+      mimeType: normalizedMime,
     });
 
     let uploadedToBucket = false;
-    if (isSupabaseAdminConfigured() && input.buffer) {
+    if (isSupabaseAdminConfigured() && effectiveBuffer) {
       const sb = getSupabaseAdminClient();
       const { error } = await sb.storage
         .from(WHATSAPP_MEDIA_BUCKET)
-        .upload(storagePath, input.buffer, {
-          contentType: input.mimeType,
+        .upload(storagePath, effectiveBuffer, {
+          contentType: normalizedMime,
           upsert: false,
         });
       if (error) {
@@ -127,14 +150,14 @@ export class WhatsAppMediaService {
         organizationId: input.organizationId,
         accountId: input.accountId,
         userId: input.userId,
-        fileName: input.fileName,
-        mimeType: input.mimeType,
+        fileName: effectiveFileName,
+        mimeType: normalizedMime,
         size,
         storagePath,
         status: "ready",
       });
-      if (input.buffer) {
-        this.memBuffers.set(saved.id, input.buffer);
+      if (effectiveBuffer) {
+        this.memBuffers.set(saved.id, effectiveBuffer);
       }
       return saved;
     } catch (error) {
@@ -209,7 +232,24 @@ export class WhatsAppMediaService {
       throw new AppError(404, "not_found", "Media not found");
     }
     const cached = this.memBuffers.get(record.id);
-    if (cached) return { record, buffer: cached };
+    if (cached) {
+      if (
+        record.mimeType === "audio/webm" &&
+        cached.length >= 4 &&
+        cached.subarray(0, 4).toString("ascii") === "OggS"
+      ) {
+        return {
+          record: {
+            ...record,
+            mimeType: "audio/ogg",
+            fileName: record.fileName.replace(/\.(webm|weba)$/i, ".ogg"),
+            size: cached.length,
+          },
+          buffer: cached,
+        };
+      }
+      return { record, buffer: cached };
+    }
     if (isSupabaseAdminConfigured()) {
       const sb = getSupabaseAdminClient();
       const { data, error } = await sb.storage
@@ -218,8 +258,23 @@ export class WhatsAppMediaService {
       if (error || !data) {
         throw new AppError(500, "download_failed", "Failed to download media");
       }
-      const buffer = Buffer.from(await data.arrayBuffer());
-      return { record, buffer };
+      let buffer: Buffer = Buffer.from(await data.arrayBuffer());
+      let resolvedRecord = record;
+      if (record.mimeType === "audio/webm") {
+        const ogg = webmToOggOpus(buffer);
+        if (ogg) {
+          buffer = ogg;
+          resolvedRecord = {
+            ...record,
+            mimeType: "audio/ogg",
+            fileName: record.fileName.replace(/\.(webm|weba)$/i, ".ogg"),
+            size: ogg.length,
+          };
+          await whatsappRepository.saveMediaRecord(resolvedRecord);
+        }
+      }
+      this.memBuffers.set(record.id, buffer);
+      return { record: resolvedRecord, buffer };
     }
     throw new AppError(404, "not_found", "Media binary not available");
   }
