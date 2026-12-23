@@ -57,6 +57,7 @@ export interface UserRepository {
   findByEmail(email: string): Promise<UserRecord | null>;
   list(): Promise<UserRecord[]>;
   create(input: {
+    id?: string;
     email: string;
     name: string;
     passwordHash: string | null;
