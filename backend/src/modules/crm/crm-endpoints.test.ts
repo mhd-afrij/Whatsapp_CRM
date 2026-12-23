@@ -92,6 +92,14 @@ describe("Missing CRM, Settings, Audit, Analytics & Inbox APIs", () => {
       .expect(200);
     expect(list.body.items.some((c: { id: string }) => c.id === id)).toBe(true);
 
+    const updated = await request(app)
+      .patch(`/api/v1/contacts/${id}`)
+      .set(bearer(AGENT))
+      .send({ name: "Nimali Perera Updated", company: "Lanka Corp" })
+      .expect(200);
+    expect(updated.body.item.name).toBe("Nimali Perera Updated");
+    expect(updated.body.item.company).toBe("Lanka Corp");
+
     await request(app)
       .delete(`/api/v1/contacts/${id}`)
       .set(bearer(AGENT))

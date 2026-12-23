@@ -371,6 +371,40 @@ crmRouter.post(
   },
 );
 
+// PATCH /api/v1/contacts/:id - update contact details
+crmRouter.patch(
+  "/contacts/:id",
+  requireAuth,
+  requirePermission("crm.contact.manage"),
+  async (request: Request, response: Response) => {
+    const updateContactSchema = createContactSchema.partial();
+    const parsed = updateContactSchema.safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({
+        error: {
+          code: "validation_error",
+          message: parsed.error.issues[0]?.message ?? "Invalid contact update",
+        },
+      });
+      return;
+    }
+
+    const updated = await crmRepository.updateContact(
+      String(request.params.id),
+      Object.fromEntries(
+        Object.entries(parsed.data).filter(([, v]) => v !== undefined),
+      ),
+    );
+    if (!updated) {
+      response.status(404).json({
+        error: { code: "not_found", message: "Contact not found" },
+      });
+      return;
+    }
+    response.json({ item: updated, data: updated });
+  },
+);
+
 // DELETE /api/v1/contacts/:id - delete contact if not linked to active conversations
 crmRouter.delete(
   "/contacts/:id",

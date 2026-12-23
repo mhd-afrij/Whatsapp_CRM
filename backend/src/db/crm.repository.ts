@@ -60,16 +60,23 @@ class CrmRepository {
   private segments: CrmSegment[] = structuredClone(SEED_SEGMENTS);
   private auditLogs: CrmAuditLog[] = structuredClone(SEED_AUDIT_LOGS);
   private supabaseFallback = false;
+  private readonly defaultOrgId = "00000000-0000-4000-8000-000000000100";
 
   private canUseSupabase(): boolean {
     return isSupabaseAdminConfigured() && !this.supabaseFallback;
   }
 
   private handleSupabaseError(error: unknown): void {
+    const detail =
+      error instanceof Error
+        ? error.message
+        : typeof error === "object" && error !== null && "message" in error
+          ? `${String((error as { message: unknown }).message)} (${String((error as { code?: unknown }).code ?? "")})`
+          : String(error);
     if (!this.supabaseFallback) {
       console.warn(
         "Supabase query failed, using in-memory CRM store:",
-        error instanceof Error ? error.message : String(error),
+        detail,
       );
       this.supabaseFallback = true;
     }
@@ -99,6 +106,7 @@ class CrmRepository {
         const supabase = getSupabaseAdminClient();
         const { error } = await supabase.from("crm_audit_logs").insert({
           id: entry.id,
+          organization_id: this.defaultOrgId,
           initials: entry.initials,
           accent_class: entry.accentClass,
           title: entry.title,
@@ -177,27 +185,25 @@ class CrmRepository {
           .select("*")
           .order("created_at", { ascending: false });
         if (error) throw error;
-        if (data && data.length > 0) {
-          return data.map((row) => ({
-            id: row.id,
-            name: row.name,
-            initials: row.initials,
-            role: row.role,
-            company: row.company,
-            phone: row.phone,
-            whatsappId: row.whatsapp_id,
-            email: row.email,
-            location: row.location,
-            tags: row.tags ?? [],
-            agent: row.agent_name,
-            agentInitials: row.agent_initials,
-            lastInteraction: row.last_interaction,
-            leadStatus: row.lead_status,
-            companySize: row.company_size,
-            contractValue: row.contract_value,
-            lastMessagePreview: '"Synced with Supabase CRM"',
-          }));
-        }
+        return (data ?? []).map((row) => ({
+          id: row.id,
+          name: row.name,
+          initials: row.initials,
+          role: row.role,
+          company: row.company,
+          phone: row.phone,
+          whatsappId: row.whatsapp_id,
+          email: row.email,
+          location: row.location,
+          tags: row.tags ?? [],
+          agent: row.agent_name,
+          agentInitials: row.agent_initials,
+          lastInteraction: row.last_interaction,
+          leadStatus: row.lead_status,
+          companySize: row.company_size,
+          contractValue: row.contract_value,
+          lastMessagePreview: '"Synced with Supabase CRM"',
+        }));
       } catch (err) {
         this.handleSupabaseError(err);
       }
@@ -252,6 +258,7 @@ class CrmRepository {
         const supabase = getSupabaseAdminClient();
         const { error } = await supabase.from("crm_contacts").insert({
           id: contact.id,
+          organization_id: this.defaultOrgId,
           name: contact.name,
           initials: contact.initials,
           role: contact.role,
@@ -282,6 +289,77 @@ class CrmRepository {
       "Contact Created",
     );
     return contact;
+  }
+
+  async updateContact(
+    id: string,
+    patch: Partial<{
+      name: string;
+      role: string;
+      company: string;
+      phone: string;
+      email: string;
+      location: string;
+      tags: string[];
+      agent: string;
+      leadStatus: "Qualified" | "Contacted" | "Negotiation" | "New Lead";
+      companySize: string;
+      contractValue: string;
+    }>,
+  ): Promise<CrmContact | null> {
+    const contacts = await this.listContacts();
+    const existing = contacts.find((c) => c.id === id);
+    if (!existing) return null;
+
+    const normalizedPhone =
+      patch.phone !== undefined
+        ? formatE164Phone(patch.phone) || patch.phone.trim()
+        : existing.phone;
+    const nextName = patch.name !== undefined ? patch.name.trim() || existing.name : existing.name;
+    const nextAgent = patch.agent !== undefined ? patch.agent : existing.agent;
+
+    const updated: CrmContact = {
+      ...existing,
+      ...patch,
+      name: nextName,
+      initials: makeInitials(nextName),
+      phone: normalizedPhone,
+      whatsappId: `wa.me/${normalizedPhone.replace(/\D/g, "")}`,
+      agent: nextAgent,
+      agentInitials:
+        nextAgent === "Unassigned" ? "--" : makeInitials(nextAgent),
+    };
+
+    if (this.canUseSupabase()) {
+      try {
+        const supabase = getSupabaseAdminClient();
+        const { error } = await supabase
+          .from("crm_contacts")
+          .update({
+            name: updated.name,
+            initials: updated.initials,
+            role: updated.role,
+            company: updated.company,
+            phone: updated.phone,
+            whatsapp_id: updated.whatsappId,
+            email: updated.email,
+            location: updated.location,
+            tags: updated.tags,
+            agent_name: updated.agent,
+            agent_initials: updated.agentInitials,
+            lead_status: updated.leadStatus,
+            company_size: updated.companySize,
+            contract_value: updated.contractValue,
+          })
+          .eq("id", id);
+        if (error) throw error;
+      } catch (err) {
+        this.handleSupabaseError(err);
+      }
+    }
+
+    this.contacts = this.contacts.map((c) => (c.id === id ? updated : c));
+    return updated;
   }
 
   async deleteContact(id: string): Promise<boolean> {
@@ -371,6 +449,7 @@ class CrmRepository {
         const supabase = getSupabaseAdminClient();
         const { error: msgError } = await supabase.from("crm_messages").insert({
           id: newMsg.id,
+          organization_id: this.defaultOrgId,
           conversation_id: conversationId,
           kind: newMsg.kind,
           text: newMsg.text,
@@ -505,6 +584,7 @@ class CrmRepository {
         const supabase = getSupabaseAdminClient();
         const { error } = await supabase.from("crm_leads").insert({
           id: lead.id,
+          organization_id: this.defaultOrgId,
           title: lead.title,
           company: lead.company,
           stage: lead.stage,
@@ -639,6 +719,7 @@ class CrmRepository {
         const supabase = getSupabaseAdminClient();
         const { error } = await supabase.from("crm_tasks").insert({
           id: task.id,
+          organization_id: this.defaultOrgId,
           title: task.title,
           description: task.description,
           customer: task.customer,
@@ -739,6 +820,7 @@ class CrmRepository {
         const supabase = getSupabaseAdminClient();
         const { error } = await supabase.from("crm_tags").insert({
           id: tag.id,
+          organization_id: this.defaultOrgId,
           name: tag.name,
           color: tag.color,
           pill_class: tag.pillClass,
@@ -812,6 +894,7 @@ class CrmRepository {
         const supabase = getSupabaseAdminClient();
         const { error } = await supabase.from("crm_segments").insert({
           id: segment.id,
+          organization_id: this.defaultOrgId,
           name: segment.name,
           rule: segment.rule,
           matches_label: segment.matches,
