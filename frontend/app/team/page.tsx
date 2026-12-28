@@ -126,7 +126,7 @@ export default function TeamPage() {
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
   const [myAvailability, setMyAvailability] =
     useState<AgentAvailabilityStatus>("online");
-  const [referenceNowMs] = useState(() => Date.now());
+  const [referenceNowMs, setReferenceNowMs] = useState(0);
 
   const fetchOverviewData = useCallback(async () => {
     const [overview, loadedRoles, loadedInvites] = await Promise.all([
@@ -822,6 +822,7 @@ export default function TeamPage() {
                     aria-label="Filter by joined date"
                     value={dateFilter}
                     onChange={(e) => {
+                      setReferenceNowMs(Date.now());
                       setDateFilter(e.target.value as "all" | "7d" | "30d");
                       setPage(1);
                     }}
