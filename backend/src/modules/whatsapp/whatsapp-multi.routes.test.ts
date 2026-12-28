@@ -1,6 +1,7 @@
 import request from "supertest";
 
 import { createApp } from "../../app";
+import { repositories } from "../../data";
 import { signSessionToken } from "../auth/auth.service";
 
 const ALEX = {
@@ -114,5 +115,66 @@ describe("whatsapp routes", () => {
 
     expect(typeof response.body.data.accounts).toBe("number");
     expect(response.body.data.credentials).toBeUndefined();
+  });
+
+  it("shares an Owner's default WhatsApp account with all team members while blocking agent deletion", async () => {
+    const ownerRole = await repositories.roles.findBySlug("owner");
+    expect(ownerRole).not.toBeNull();
+    const OWNER = {
+      id: "00000000-0000-4000-8000-000000000099",
+      email: "owner-shared-test@synthetix.io",
+      fullName: "Workspace Owner",
+      role: "Owner",
+      initials: "WO",
+      status: "Active",
+    };
+    const now = new Date();
+    await repositories.users.create({
+      id: OWNER.id,
+      email: OWNER.email,
+      name: OWNER.fullName,
+      passwordHash: null,
+      roleId: ownerRole!.id,
+      status: "active",
+      now,
+    });
+
+    const created = await request(app)
+      .post("/api/whatsapp/accounts")
+      .set(bearer(OWNER))
+      .send({ name: "Company Main Line" })
+      .expect(201);
+    const sharedId = created.body.data.id as string;
+    expect(created.body.data.isDefault).toBe(true);
+
+    // Other team members (ALEX, SARAH) can list and use the Owner's default account
+    const alexList = await request(app)
+      .get("/api/whatsapp/accounts")
+      .set(bearer(ALEX))
+      .expect(200);
+    expect(alexList.body.data.map((row: { id: string }) => row.id)).toContain(
+      sharedId,
+    );
+
+    await request(app)
+      .get(`/api/whatsapp/accounts/${sharedId}/chats`)
+      .set(bearer(SARAH))
+      .expect(200);
+
+    // Non-admin team members cannot delete or disconnect the Owner's shared account
+    await request(app)
+      .delete(`/api/whatsapp/accounts/${sharedId}`)
+      .set(bearer(ALEX))
+      .expect(404);
+    await request(app)
+      .post(`/api/whatsapp/accounts/${sharedId}/disconnect`)
+      .set(bearer(ALEX))
+      .expect(404);
+
+    // Owner can delete it
+    await request(app)
+      .delete(`/api/whatsapp/accounts/${sharedId}`)
+      .set(bearer(OWNER))
+      .expect(200);
   });
 });

@@ -10,7 +10,7 @@ export function isSupabaseConfigured(): boolean {
 }
 
 export function isSupabaseAdminConfigured(): boolean {
-  return isSupabaseConfigured() && Boolean(env.SUPABASE_SECRET_KEY);
+  return Boolean(env.SUPABASE_URL && env.SUPABASE_SECRET_KEY);
 }
 
 // Secret key: bypasses RLS. Keep it server-only and never send this client's

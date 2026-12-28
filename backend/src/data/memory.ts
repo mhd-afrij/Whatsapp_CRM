@@ -39,6 +39,7 @@ class MemoryUserRepository implements UserRepository {
   }
 
   async create(input: {
+    id?: string;
     email: string;
     name: string;
     passwordHash: string | null;
@@ -47,7 +48,7 @@ class MemoryUserRepository implements UserRepository {
     now: Date;
   }): Promise<UserRecord> {
     const user: UserRecord = {
-      id: randomUUID(),
+      id: input.id ?? randomUUID(),
       email: input.email,
       name: input.name,
       passwordHash: input.passwordHash,
@@ -157,6 +158,10 @@ class MemoryRoleRepository implements RoleRepository {
     if (patch.permissions !== undefined) role.permissions = [...patch.permissions];
     return role;
   }
+
+  async delete(id: string): Promise<void> {
+    this.roles.delete(id);
+  }
 }
 
 class MemoryRefreshTokenRepository implements RefreshTokenRepository {
@@ -173,6 +178,25 @@ class MemoryRefreshTokenRepository implements RefreshTokenRepository {
       }
     }
     return null;
+  }
+
+  async listActiveForUser(
+    userId: string,
+    now: Date,
+  ): Promise<RefreshTokenRecord[]> {
+    const results: RefreshTokenRecord[] = [];
+    for (const token of this.tokens.values()) {
+      if (
+        token.userId === userId &&
+        token.revokedAt === null &&
+        token.expiresAt > now
+      ) {
+        results.push(token);
+      }
+    }
+    return results.sort(
+      (a, b) => b.lastUsedAt.getTime() - a.lastUsedAt.getTime(),
+    );
   }
 
   async claimRotation(id: string, newId: string, now: Date): Promise<boolean> {
@@ -229,6 +253,10 @@ class MemoryInvitationRepository implements InvitationRepository {
     this.invitations.set(record.id, record);
   }
 
+  async findById(id: string): Promise<InvitationRecord | null> {
+    return this.invitations.get(id) ?? null;
+  }
+
   async findByHash(tokenHash: string): Promise<InvitationRecord | null> {
     for (const invitation of this.invitations.values()) {
       if (invitation.tokenHash === tokenHash) {
@@ -246,6 +274,22 @@ class MemoryInvitationRepository implements InvitationRepository {
       }
     }
     return pending;
+  }
+
+  async listPending(now: Date): Promise<InvitationRecord[]> {
+    const results: InvitationRecord[] = [];
+    for (const invitation of this.invitations.values()) {
+      if (invitation.acceptedAt === null && invitation.expiresAt > now) {
+        results.push(invitation);
+      }
+    }
+    return results.sort(
+      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+    );
+  }
+
+  async revoke(id: string): Promise<boolean> {
+    return this.invitations.delete(id);
   }
 
   async markAccepted(id: string, now: Date): Promise<boolean> {

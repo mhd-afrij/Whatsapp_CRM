@@ -1,5 +1,12 @@
 {
   "skills": {
+    "aislop": {
+      "commit": "460941d55fcc47b4db38ef62550c9296d96a949f",
+      "computedHash": "3113c809caad54c98d9c26a394914616d8b8dd6076ed9b9b04dfce991003b4f3",
+      "skillPath": "skills/aislop/SKILL.md",
+      "source": "scanaislop/skills",
+      "sourceType": "github"
+    },
     "using-superpowers": {
       "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
       "computedHash": "6a9104fac7e16c3cec2bc118943aefd331cac35b4cfabd427cea4dc16337c6a5",

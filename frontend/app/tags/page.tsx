@@ -22,12 +22,15 @@ export default function TagsPage() {
   const [activeTab, setActiveTab] = useState<"tags" | "segments">("tags");
   const [tags, setTags] = useState<CrmTag[]>([]);
   const [segments, setSegments] = useState<CrmSegment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [tagSearch, setTagSearch] = useState("");
   const [colorFilter, setColorFilter] = useState("Filter by Color");
   const [segmentSearch, setSegmentSearch] = useState("");
   const [tagModalOpen, setTagModalOpen] = useState(false);
   const [newTagName, setNewTagName] = useState("");
   const [newTagColor, setNewTagColor] = useState("#16A34A");
+  const [savingTag, setSavingTag] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -40,7 +43,15 @@ export default function TagsPage() {
         setTags(tagsRes.items);
         setSegments(segRes.items);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!active) return;
+        setError(
+          err instanceof Error ? err.message : "Failed to load tags and segments",
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
     return () => {
       active = false;
     };
@@ -49,23 +60,45 @@ export default function TagsPage() {
   async function handleCreateTag(e: FormEvent) {
     e.preventDefault();
     if (!newTagName.trim()) return;
-    const res = await apiRequest<{ item: CrmTag }>("/api/v1/tags", {
-      method: "POST",
-      body: JSON.stringify({ name: newTagName, color: newTagColor }),
-    });
-    setTags((prev) => [res.item, ...prev]);
-    setNewTagName("");
-    setTagModalOpen(false);
+    setSavingTag(true);
+    setError(null);
+    try {
+      const res = await apiRequest<{ item: CrmTag }>("/api/v1/tags", {
+        method: "POST",
+        body: JSON.stringify({ name: newTagName, color: newTagColor }),
+      });
+      setTags((prev) => [res.item, ...prev]);
+      setNewTagName("");
+      setTagModalOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create tag");
+    } finally {
+      setSavingTag(false);
+    }
   }
 
   async function handleDeleteTag(id: string) {
-    await apiRequest(`/api/v1/tags/${id}`, { method: "DELETE" });
-    setTags((prev) => prev.filter((t) => t.id !== id));
+    setError(null);
+    const prevTags = tags;
+    setTags((cur) => cur.filter((t) => t.id !== id));
+    try {
+      await apiRequest(`/api/v1/tags/${id}`, { method: "DELETE" });
+    } catch (err) {
+      setTags(prevTags);
+      setError(err instanceof Error ? err.message : "Failed to delete tag");
+    }
   }
 
   async function handleDeleteSegment(id: string) {
-    await apiRequest(`/api/v1/segments/${id}`, { method: "DELETE" });
-    setSegments((prev) => prev.filter((s) => s.id !== id));
+    setError(null);
+    const prevSegments = segments;
+    setSegments((cur) => cur.filter((s) => s.id !== id));
+    try {
+      await apiRequest(`/api/v1/segments/${id}`, { method: "DELETE" });
+    } catch (err) {
+      setSegments(prevSegments);
+      setError(err instanceof Error ? err.message : "Failed to delete segment");
+    }
   }
 
   const filteredTags = tags.filter((tag) => {
@@ -88,36 +121,59 @@ export default function TagsPage() {
 
   return (
     <AppShell searchPlaceholder="Search conversations, contacts, tags...">
-      <div className="space-y-6 max-w-7xl mx-auto w-full">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-[28px] leading-9 font-semibold text-on-background">
+      <div className="w-full space-y-5 text-[#EAF0F6]">
+        <header className="flex flex-col gap-1">
+          <h1 className="text-xl font-semibold tracking-tight text-[#EAF0F6]">
             Tags &amp; Segments
           </h1>
-          <p className="text-[14px] leading-5 text-on-surface-variant">
+          <p className="text-[13px] leading-5 text-[#93A1B0]">
             Organize your customer interactions with custom color-coded tags
             and saved segmentation filters.
           </p>
-        </div>
+        </header>
 
-        <div className="flex border-b border-border gap-8">
+        {error && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 rounded-[10px] border border-[#FF8A8F]/40 bg-[#FF8A8F]/10 px-4 py-2.5 text-xs text-[#FF8A8F]"
+          >
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => setError(null)}
+              className="rounded p-0.5 hover:bg-[#FF8A8F]/15"
+              aria-label="Dismiss error"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        )}
+
+        <div
+          role="tablist"
+          aria-label="Tags and segments views"
+          className="flex gap-6 border-b border-[#1C2733]"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === "tags"}
             onClick={() => setActiveTab("tags")}
             className={cn(
-              "pb-3 border-b-2 text-[16px] leading-6 font-semibold flex items-center gap-2 transition-all",
+              "flex items-center gap-2 border-b-2 pb-3 text-sm font-semibold transition-colors cursor-pointer",
               activeTab === "tags"
-                ? "border-primary text-primary"
-                : "border-transparent text-on-surface-variant hover:text-on-surface",
+                ? "border-[#1FD19A] text-[#1FD19A]"
+                : "border-transparent text-[#93A1B0] hover:text-[#EAF0F6]",
             )}
           >
-            <Tag className="w-4 h-4" />
+            <Tag className="size-4" aria-hidden="true" />
             <span>Tags Management</span>
             <span
               className={cn(
-                "ml-1.5 text-xs px-2 py-0.5 rounded-full font-bold",
+                "rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums",
                 activeTab === "tags"
-                  ? "bg-primary-container text-on-primary-container"
-                  : "bg-surface-container text-on-surface-variant",
+                  ? "bg-[#1FD19A]/15 text-[#1FD19A]"
+                  : "bg-[#1A2530] text-[#93A1B0]",
               )}
             >
               {tags.length}
@@ -126,22 +182,24 @@ export default function TagsPage() {
 
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === "segments"}
             onClick={() => setActiveTab("segments")}
             className={cn(
-              "pb-3 border-b-2 text-[16px] leading-6 font-semibold flex items-center gap-2 transition-all",
+              "flex items-center gap-2 border-b-2 pb-3 text-sm font-semibold transition-colors cursor-pointer",
               activeTab === "segments"
-                ? "border-primary text-primary"
-                : "border-transparent text-on-surface-variant hover:text-on-surface",
+                ? "border-[#1FD19A] text-[#1FD19A]"
+                : "border-transparent text-[#93A1B0] hover:text-[#EAF0F6]",
             )}
           >
-            <Filter className="w-4 h-4" />
+            <Filter className="size-4" aria-hidden="true" />
             <span>Saved Segments</span>
             <span
               className={cn(
-                "ml-1.5 text-xs px-2 py-0.5 rounded-full font-bold",
+                "rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums",
                 activeTab === "segments"
-                  ? "bg-primary-container text-on-primary-container"
-                  : "bg-surface-container text-on-surface-variant",
+                  ? "bg-[#1FD19A]/15 text-[#1FD19A]"
+                  : "bg-[#1A2530] text-[#93A1B0]",
               )}
             >
               {segments.length}
@@ -151,24 +209,26 @@ export default function TagsPage() {
 
         {activeTab === "tags" ? (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-4 bg-surface p-4 rounded-xl border border-border">
-              <div className="flex flex-wrap items-center gap-3 flex-1 max-w-lg">
-                <div className="relative flex-1 min-w-[200px]">
-                  <span className="absolute inset-y-0 start-0 flex items-center ps-3 pointer-events-none text-on-surface-variant">
-                    <Search className="w-4 h-4" />
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[#1C2733] bg-[#0D141B] p-3.5">
+              <div className="flex flex-1 flex-wrap items-center gap-2.5 min-w-0">
+                <div className="relative min-w-[220px] flex-1 max-w-sm">
+                  <span className="pointer-events-none absolute inset-y-0 start-0 flex items-center ps-3 text-[#93A1B0]">
+                    <Search className="size-4" aria-hidden="true" />
                   </span>
                   <input
                     type="text"
                     value={tagSearch}
                     onChange={(e) => setTagSearch(e.target.value)}
                     placeholder="Search tags by name..."
-                    className="w-full bg-background border border-border rounded-lg ps-9 pe-4 py-2 text-[13px] focus:outline-none focus:border-primary"
+                    aria-label="Search tags by name"
+                    className="h-9 w-full rounded-[8px] border border-[#243140] bg-[#0A1016] ps-9 pe-3 text-[13px] text-[#EAF0F6] placeholder:text-[#6F7F90] focus:border-[#1FD19A] focus:outline-none focus:ring-2 focus:ring-[#1FD19A]/30"
                   />
                 </div>
                 <select
                   value={colorFilter}
                   onChange={(e) => setColorFilter(e.target.value)}
-                  className="bg-background border border-border rounded-lg px-3 py-2 text-[13px] text-on-surface-variant focus:outline-none focus:border-primary"
+                  aria-label="Filter by color"
+                  className="h-9 rounded-[8px] border border-[#243140] bg-[#0A1016] px-3 text-[13px] text-[#EAF0F6] focus:border-[#1FD19A] focus:outline-none focus:ring-2 focus:ring-[#1FD19A]/30"
                 >
                   <option>Filter by Color</option>
                   <option>Green (#16A34A)</option>
@@ -181,96 +241,125 @@ export default function TagsPage() {
               <button
                 type="button"
                 onClick={() => setTagModalOpen(true)}
-                className="bg-primary hover:bg-primary-hover text-on-primary px-4 py-2 rounded-lg text-[14px] font-medium flex items-center gap-2 transition-all"
+                className="inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-[#1FD19A] px-3.5 text-[13px] font-semibold text-[#04241A] transition-colors hover:bg-[#19B987] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="size-4" aria-hidden="true" />
                 <span>Create Tag</span>
               </button>
             </div>
 
-            <div className="bg-surface rounded-xl border border-border overflow-hidden">
+            <div className="overflow-hidden rounded-[12px] border border-[#1C2733] bg-[#0D141B]">
               <div className="overflow-x-auto">
-                <table className="w-full text-start border-collapse">
+                <table className="w-full border-collapse text-start">
                   <thead>
-                    <tr className="bg-surface-container-low border-b border-border text-on-surface-variant text-[12px] uppercase tracking-wider">
-                      <th className="py-3 px-4 font-semibold">Tag Name</th>
-                      <th className="py-3 px-4 font-semibold">Color Sample</th>
-                      <th className="py-3 px-4 font-semibold">
+                    <tr className="border-b border-[#1C2733] bg-[#0A1016] text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6F7F90]">
+                      <th className="px-4 py-3 text-start">Tag Name</th>
+                      <th className="px-4 py-3 text-start">Color Sample</th>
+                      <th className="px-4 py-3 text-start">
                         Associated Contacts
                       </th>
-                      <th className="py-3 px-4 font-semibold">
+                      <th className="px-4 py-3 text-start">
                         Associated Conversations
                       </th>
-                      <th className="py-3 px-4 font-semibold">Created Date</th>
-                      <th className="py-3 px-4 font-semibold text-end">
-                        Row Actions
-                      </th>
+                      <th className="px-4 py-3 text-start">Created Date</th>
+                      <th className="px-4 py-3 text-end">Row Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-border text-[14px]">
-                    {filteredTags.map((tag) => (
-                      <tr
-                        key={tag.id}
-                        className="hover:bg-surface-container-low/50 transition-colors"
-                      >
-                        <td className="py-3.5 px-4">
-                          <span
-                            className={cn(
-                              "inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border",
-                              tag.pillClass,
-                            )}
-                          >
-                            {tag.name}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <div className="flex items-center gap-2">
-                            <div
-                              className="w-4 h-4 rounded-full"
-                              style={{ backgroundColor: tag.color }}
-                            />
-                            <span className="text-[12px] text-on-surface-variant">
-                              {tag.color}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4 font-medium">
-                          {tag.contacts}
-                        </td>
-                        <td className="py-3.5 px-4 font-medium">
-                          {tag.conversations}
-                        </td>
-                        <td className="py-3.5 px-4 text-on-surface-variant">
-                          {tag.createdAt}
-                        </td>
-                        <td className="py-3.5 px-4 text-end">
-                          <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              className="p-1.5 hover:bg-surface-container rounded-lg text-on-surface-variant hover:text-on-surface transition-colors"
-                              title="Edit"
-                            >
-                              <Pencil className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              className="p-1.5 hover:bg-surface-container rounded-lg text-on-surface-variant hover:text-on-surface transition-colors"
-                              title="Merge"
-                            >
-                              <GitMerge className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteTag(tag.id)}
-                              className="p-1.5 hover:bg-error-container rounded-lg text-error transition-colors"
-                              title="Delete"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
+                  <tbody className="divide-y divide-[#1C2733] text-[13px]">
+                    {loading ? (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          className="px-4 py-10 text-center text-xs text-[#93A1B0]"
+                        >
+                          Loading tags...
                         </td>
                       </tr>
-                    ))}
+                    ) : filteredTags.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          className="px-4 py-10 text-center text-xs text-[#93A1B0]"
+                        >
+                          No tags match your current filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredTags.map((tag) => (
+                        <tr
+                          key={tag.id}
+                          className="transition-colors hover:bg-white/[0.02]"
+                        >
+                          <td className="px-4 py-3">
+                            <span
+                              style={{
+                                backgroundColor: `${tag.color}1A`,
+                                borderColor: `${tag.color}4D`,
+                                color: tag.color,
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="size-1.5 rounded-full"
+                                style={{ backgroundColor: tag.color }}
+                              />
+                              {tag.name}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-2">
+                              <span
+                                aria-hidden="true"
+                                className="size-3.5 rounded-full border border-white/10"
+                                style={{ backgroundColor: tag.color }}
+                              />
+                              <span className="font-mono text-xs text-[#93A1B0]">
+                                {tag.color}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 font-medium text-[#EAF0F6] tabular-nums">
+                            {tag.contacts}
+                          </td>
+                          <td className="px-4 py-3 font-medium text-[#EAF0F6] tabular-nums">
+                            {tag.conversations}
+                          </td>
+                          <td className="px-4 py-3 text-[#93A1B0]">
+                            {tag.createdAt}
+                          </td>
+                          <td className="px-4 py-3 text-end">
+                            <div className="flex items-center justify-end gap-1">
+                              <button
+                                type="button"
+                                className="rounded-[8px] p-1.5 text-[#93A1B0] transition-colors hover:bg-[#1A2530] hover:text-[#EAF0F6]"
+                                title="Edit"
+                                aria-label={`Edit ${tag.name}`}
+                              >
+                                <Pencil className="size-4" />
+                              </button>
+                              <button
+                                type="button"
+                                className="rounded-[8px] p-1.5 text-[#93A1B0] transition-colors hover:bg-[#1A2530] hover:text-[#EAF0F6]"
+                                title="Merge"
+                                aria-label={`Merge ${tag.name}`}
+                              >
+                                <GitMerge className="size-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteTag(tag.id)}
+                                className="rounded-[8px] p-1.5 text-[#FF8A8F] transition-colors hover:bg-[#FF8A8F]/10 cursor-pointer"
+                                title="Delete"
+                                aria-label={`Delete ${tag.name}`}
+                              >
+                                <Trash2 className="size-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -278,139 +367,176 @@ export default function TagsPage() {
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-4 bg-surface p-4 rounded-xl border border-border">
-              <div className="flex items-center gap-3 flex-1 max-w-md">
-                <div className="relative flex-1">
-                  <span className="absolute inset-y-0 start-0 flex items-center ps-3 pointer-events-none text-on-surface-variant">
-                    <Search className="w-4 h-4" />
-                  </span>
-                  <input
-                    type="text"
-                    value={segmentSearch}
-                    onChange={(e) => setSegmentSearch(e.target.value)}
-                    placeholder="Search saved segments..."
-                    className="w-full bg-background border border-border rounded-lg ps-9 pe-4 py-2 text-[13px] focus:outline-none focus:border-primary"
-                  />
-                </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[#1C2733] bg-[#0D141B] p-3.5">
+              <div className="relative min-w-[220px] flex-1 max-w-md">
+                <span className="pointer-events-none absolute inset-y-0 start-0 flex items-center ps-3 text-[#93A1B0]">
+                  <Search className="size-4" aria-hidden="true" />
+                </span>
+                <input
+                  type="text"
+                  value={segmentSearch}
+                  onChange={(e) => setSegmentSearch(e.target.value)}
+                  placeholder="Search saved segments..."
+                  aria-label="Search saved segments"
+                  className="h-9 w-full rounded-[8px] border border-[#243140] bg-[#0A1016] ps-9 pe-3 text-[13px] text-[#EAF0F6] placeholder:text-[#6F7F90] focus:border-[#1FD19A] focus:outline-none focus:ring-2 focus:ring-[#1FD19A]/30"
+                />
               </div>
               <button
                 type="button"
-                className="bg-primary hover:bg-primary-hover text-on-primary px-4 py-2 rounded-lg text-[14px] font-medium flex items-center gap-2 transition-all"
+                className="inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-[#1FD19A] px-3.5 text-[13px] font-semibold text-[#04241A] transition-colors hover:bg-[#19B987] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="size-4" aria-hidden="true" />
                 <span>Create Segment</span>
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {filteredSegments.map((seg) => (
-                <div
-                  key={seg.id}
-                  className="bg-surface rounded-xl border border-border p-5 flex flex-col justify-between space-y-4 hover:border-primary transition-all"
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="text-[16px] leading-6 font-semibold text-on-background">
-                        {seg.name}
-                      </h3>
-                      <span className="bg-primary-container/20 text-primary px-2.5 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap">
-                        {seg.matches}
+            {filteredSegments.length === 0 ? (
+              <div className="rounded-[12px] border border-dashed border-[#243140] bg-[#0D141B] px-4 py-12 text-center text-xs text-[#93A1B0]">
+                No saved segments match your search.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {filteredSegments.map((seg) => (
+                  <div
+                    key={seg.id}
+                    className="flex flex-col justify-between space-y-4 rounded-[12px] border border-[#1C2733] bg-[#0D141B] p-5 transition-colors hover:border-[#2E3D4C]"
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="text-[15px] font-semibold leading-6 text-[#EAF0F6]">
+                          {seg.name}
+                        </h3>
+                        <span className="whitespace-nowrap rounded-full border border-[#1FD19A]/30 bg-[#1FD19A]/10 px-2.5 py-0.5 text-xs font-semibold text-[#1FD19A] tabular-nums">
+                          {seg.matches}
+                        </span>
+                      </div>
+                      <div className="rounded-[8px] border border-[#1C2733] bg-[#0A1016] p-3 font-mono text-xs text-[#93A1B0]">
+                        {seg.rule}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-[#1C2733] pt-3">
+                      <span className="text-xs text-[#6F7F90]">
+                        {seg.updatedAt}
                       </span>
-                    </div>
-                    <div className="bg-surface-container-low p-3 rounded-lg border border-border/60 text-[12px] text-on-surface-variant font-mono">
-                      {seg.rule}
-                    </div>
-                  </div>
-                  <div className="pt-3 border-t border-border flex items-center justify-between">
-                    <span className="text-[12px] text-on-surface-variant">
-                      {seg.updatedAt}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        className="p-1.5 hover:bg-primary-container text-primary rounded-lg transition-colors"
-                        title="Run Segment"
-                      >
-                        <Play className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        className="p-1.5 hover:bg-surface-container text-on-surface-variant rounded-lg transition-colors"
-                        title="Edit"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        className="p-1.5 hover:bg-surface-container text-on-surface-variant rounded-lg transition-colors"
-                        title="Duplicate"
-                      >
-                        <Copy className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteSegment(seg.id)}
-                        className="p-1.5 hover:bg-error-container text-error rounded-lg transition-colors"
-                        title="Delete"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          className="rounded-[8px] p-1.5 text-[#1FD19A] transition-colors hover:bg-[#1FD19A]/10"
+                          title="Run Segment"
+                          aria-label={`Run ${seg.name}`}
+                        >
+                          <Play className="size-4" />
+                        </button>
+                        <button
+                          type="button"
+                          className="rounded-[8px] p-1.5 text-[#93A1B0] transition-colors hover:bg-[#1A2530] hover:text-[#EAF0F6]"
+                          title="Edit"
+                          aria-label={`Edit ${seg.name}`}
+                        >
+                          <Pencil className="size-4" />
+                        </button>
+                        <button
+                          type="button"
+                          className="rounded-[8px] p-1.5 text-[#93A1B0] transition-colors hover:bg-[#1A2530] hover:text-[#EAF0F6]"
+                          title="Duplicate"
+                          aria-label={`Duplicate ${seg.name}`}
+                        >
+                          <Copy className="size-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteSegment(seg.id)}
+                          className="rounded-[8px] p-1.5 text-[#FF8A8F] transition-colors hover:bg-[#FF8A8F]/10 cursor-pointer"
+                          title="Delete"
+                          aria-label={`Delete ${seg.name}`}
+                        >
+                          <Trash2 className="size-4" />
+                        </button>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
 
       {tagModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-xl max-w-md w-full p-6 space-y-4 shadow-lg">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="create-tag-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-[14px] border border-[#1C2733] bg-[#0D141B] p-6 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h2 className="text-[18px] font-bold text-on-surface">
+              <h2
+                id="create-tag-title"
+                className="text-base font-semibold text-[#EAF0F6]"
+              >
                 Create Tag
               </h2>
               <button
                 type="button"
                 onClick={() => setTagModalOpen(false)}
-                className="p-1 rounded hover:bg-surface-container"
+                className="rounded-[8px] p-1 text-[#93A1B0] hover:bg-[#1A2530] hover:text-[#EAF0F6]"
+                aria-label="Close modal"
               >
-                <X className="w-4 h-4" />
+                <X className="size-4" />
               </button>
             </div>
             <form onSubmit={handleCreateTag} className="space-y-3">
-              <input
-                required
-                value={newTagName}
-                onChange={(e) => setNewTagName(e.target.value)}
-                placeholder="Tag Name"
-                className="w-full px-3 py-2 border border-border rounded-lg text-[14px]"
-              />
-              <select
-                value={newTagColor}
-                onChange={(e) => setNewTagColor(e.target.value)}
-                className="w-full px-3 py-2 border border-border rounded-lg text-[14px]"
-              >
-                <option value="#16A34A">Green (#16A34A)</option>
-                <option value="#3B82F6">Blue (#3B82F6)</option>
-                <option value="#F59E0B">Amber (#F59E0B)</option>
-                <option value="#A855F7">Purple (#A855F7)</option>
-                <option value="#64748B">Slate (#64748B)</option>
-              </select>
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="new-tag-name"
+                  className="block text-xs font-medium text-[#93A1B0]"
+                >
+                  Tag Name
+                </label>
+                <input
+                  id="new-tag-name"
+                  required
+                  value={newTagName}
+                  onChange={(e) => setNewTagName(e.target.value)}
+                  placeholder="e.g. Priority Support"
+                  className="h-9 w-full rounded-[8px] border border-[#243140] bg-[#0A1016] px-3 text-[13px] text-[#EAF0F6] placeholder:text-[#6F7F90] focus:border-[#1FD19A] focus:outline-none focus:ring-2 focus:ring-[#1FD19A]/30"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="new-tag-color"
+                  className="block text-xs font-medium text-[#93A1B0]"
+                >
+                  Tag Color
+                </label>
+                <select
+                  id="new-tag-color"
+                  value={newTagColor}
+                  onChange={(e) => setNewTagColor(e.target.value)}
+                  className="h-9 w-full rounded-[8px] border border-[#243140] bg-[#0A1016] px-3 text-[13px] text-[#EAF0F6] focus:border-[#1FD19A] focus:outline-none focus:ring-2 focus:ring-[#1FD19A]/30"
+                >
+                  <option value="#16A34A">Green (#16A34A)</option>
+                  <option value="#3B82F6">Blue (#3B82F6)</option>
+                  <option value="#F59E0B">Amber (#F59E0B)</option>
+                  <option value="#A855F7">Purple (#A855F7)</option>
+                  <option value="#64748B">Slate (#64748B)</option>
+                </select>
+              </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setTagModalOpen(false)}
-                  className="px-4 py-2 border border-border rounded-lg text-[13px]"
+                  className="h-9 rounded-[8px] border border-[#243140] bg-[#0A1016] px-4 text-xs font-medium text-[#93A1B0] hover:text-[#EAF0F6]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-primary text-white rounded-lg text-[13px] font-medium hover:bg-primary-hover"
+                  disabled={savingTag}
+                  className="h-9 rounded-[8px] bg-[#1FD19A] px-4 text-xs font-semibold text-[#04241A] hover:bg-[#19B987] disabled:opacity-50"
                 >
-                  Save Tag
+                  {savingTag ? "Saving..." : "Save Tag"}
                 </button>
               </div>
             </form>

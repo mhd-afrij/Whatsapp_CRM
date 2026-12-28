@@ -1,13 +1,16 @@
 import { repositories } from "../../data";
 import type { UserStatus } from "../../data/types";
+import { crmRepository } from "../../db/crm.repository";
 import {
   createInvitation,
   normalizeEmail,
+  requestPasswordReset,
   toPublicUser,
   type InvitationSummary,
   type PublicUser,
 } from "../auth/auth.service";
 import { AppError } from "../auth/errors";
+import { hashPassword, PASSWORD_MIN_LENGTH } from "../auth/password";
 
 export async function listUsers(): Promise<PublicUser[]> {
   const users = await repositories.users.list();
@@ -21,6 +24,83 @@ export async function listUsers(): Promise<PublicUser[]> {
     }
     return toPublicUser(user, role);
   });
+}
+
+export async function createEmployeeAccount(
+  actorId: string,
+  actorPermissions: string[],
+  input: {
+    name: string;
+    email: string;
+    roleId: string;
+    password?: string;
+  },
+  now = new Date(),
+): Promise<PublicUser> {
+  const normalized = normalizeEmail(input.email);
+  const role = await repositories.roles.findById(input.roleId);
+  if (!role) {
+    throw new AppError(404, "role_not_found", "Role not found");
+  }
+  if (
+    !role.permissions.every((permission) =>
+      actorPermissions.includes(permission),
+    )
+  ) {
+    throw new AppError(
+      403,
+      "cannot_grant_permission",
+      "You cannot grant a permission you do not hold",
+    );
+  }
+  if (await repositories.users.findByEmail(normalized)) {
+    throw new AppError(409, "email_in_use", "Email already belongs to a user");
+  }
+
+  let passwordHash: string | null = null;
+  if (input.password !== undefined) {
+    if (input.password.length < PASSWORD_MIN_LENGTH) {
+      throw new AppError(
+        400,
+        "weak_password",
+        `Password must be at least ${PASSWORD_MIN_LENGTH} characters`,
+      );
+    }
+    passwordHash = await hashPassword(input.password);
+  }
+
+  const user = await repositories.users.create({
+    email: normalized,
+    name: input.name.trim(),
+    passwordHash,
+    roleId: role.id,
+    status: "active",
+    now,
+  });
+
+  await crmRepository.addAuditLog(
+    "AD",
+    `Created employee account (${normalized})`,
+    `Assigned role ${role.name} by ${actorId}`,
+    "User Created",
+  );
+
+  return toPublicUser(user, role);
+}
+
+export async function adminInitiatePasswordReset(
+  actorId: string,
+  targetId: string,
+  now = new Date(),
+): Promise<void> {
+  const target = await requireUser(targetId);
+  await requestPasswordReset(target.email, now);
+  await crmRepository.addAuditLog(
+    "AD",
+    `Initiated password reset (${target.email})`,
+    `Requested by ${actorId}`,
+    "Security",
+  );
 }
 
 export async function inviteUser(
@@ -118,6 +198,13 @@ export async function updateUser(
   const target = await requireUser(targetId);
 
   if (patch.roleId && patch.roleId !== target.roleId) {
+    if (actorId === targetId) {
+      throw new AppError(
+        403,
+        "cannot_change_own_role",
+        "You cannot change your own role",
+      );
+    }
     const nextRole = await repositories.roles.findById(patch.roleId);
     if (!nextRole) {
       throw new AppError(404, "role_not_found", "Role not found");
@@ -197,4 +284,47 @@ export async function deleteUser(
 
 export function normalizeInviteEmail(email: string): string {
   return normalizeEmail(email);
+}
+
+export async function listPendingInvitations(now = new Date()) {
+  const pending = await repositories.invitations.listPending(now);
+  const roles = await repositories.roles.list();
+  const rolesById = new Map(roles.map((r) => [r.id, r]));
+  return pending.map((inv) => ({
+    id: inv.id,
+    email: inv.email,
+    roleId: inv.roleId,
+    roleName: rolesById.get(inv.roleId)?.name ?? "Agent",
+    invitedBy: inv.invitedBy,
+    expiresAt: inv.expiresAt.toISOString(),
+    createdAt: inv.createdAt.toISOString(),
+  }));
+}
+
+export async function resendInvitation(
+  actorId: string,
+  actorPermissions: string[],
+  invitationId: string,
+  now = new Date(),
+): Promise<InvitationSummary> {
+  const existing = await repositories.invitations.findById(invitationId);
+  if (!existing || existing.acceptedAt !== null) {
+    throw new AppError(404, "invitation_not_found", "Pending invitation not found");
+  }
+  await repositories.invitations.revoke(invitationId);
+  return createInvitation(
+    actorPermissions,
+    existing.email,
+    existing.roleId,
+    actorId,
+    now,
+  );
+}
+
+export async function revokeInvitation(invitationId: string): Promise<void> {
+  const existing = await repositories.invitations.findById(invitationId);
+  if (!existing || existing.acceptedAt !== null) {
+    throw new AppError(404, "invitation_not_found", "Pending invitation not found");
+  }
+  await repositories.invitations.revoke(invitationId);
 }

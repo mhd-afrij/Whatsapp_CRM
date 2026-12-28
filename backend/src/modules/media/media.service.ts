@@ -141,10 +141,9 @@ export class MediaService {
     return null;
   }
 
-  private async save(mediaFile: MediaFile): Promise<void> {
+  private async save(_mediaFile: MediaFile): Promise<void> {
     // Save to database - in production: Supabase upsert
     // For now, just log; the actual DB write happens in the migration layer
-    console.log("Saving media file:", mediaFile.id, mediaFile.sha256);
   }
 }
 

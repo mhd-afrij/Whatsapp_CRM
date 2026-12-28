@@ -1,0 +1,172 @@
+-- =============================================================================
+-- REVIEW-ONLY REMEDIATION SQL — DO NOT EXECUTE AUTOMATICALLY
+-- Generated: 2026-12-22
+-- =============================================================================
+-- IMPORTANT:
+-- 1. Verified via read-only catalog inspection on db.htkjdjhtzcsqepyacwqi.supabase.co:
+--    NONE of the ~90+ tables flagged in the Supabase Security Advisor CSV exist
+--    in the WhatsApp CRM database. They belong to a separate Supabase project
+--    (a property/lettings application using Python/Alembic).
+-- 2. Therefore:
+--    - Section A is ONLY for that separate property/lettings Supabase project.
+--      Verify whether that app uses PostgREST (anon/authenticated) from a browser
+--      before running Section A; if it uses only service_role/direct Postgres,
+--      enabling RLS blocks PostgREST exposure without breaking the backend.
+--    - Section B is optional defense-in-depth hardening for the WhatsApp CRM
+--      database (db.htkjdjhtzcsqepyacwqi.supabase.co).
+-- =============================================================================
+
+-- -----------------------------------------------------------------------------
+-- SECTION A: EXTERNAL PROPERTY / LETTINGS SUPABASE PROJECT (REVIEW ONLY)
+-- -----------------------------------------------------------------------------
+-- Priority 1 (CRITICAL): Tables flagged with sensitive_columns_exposed
+-- ALTER TABLE public.google_credentials ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.bank_accounts ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.service_provider_assignments ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.property_utilities ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.analytics_chat_messages ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.crm_chat_messages ENABLE ROW LEVEL SECURITY;
+
+-- Priority 2 (HIGH): Auth, OAuth, API keys, PII, and financial tables
+-- ALTER TABLE public.auth_users ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.api_keys ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.oauth_accounts ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.refresh_tokens ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.password_reset_tokens ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.email_verification_tokens ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.agent_invitation_tokens ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.agency_provisioning_tokens ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.mcp_oauth_clients ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.mcp_oauth_auth_codes ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.mcp_oauth_refresh_tokens ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.agency_integration_connections ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.bank_connections ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.bank_transactions ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.bank_categorization_rules ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.id_verifications ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.aml_checks ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.rtr_checks ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.gdpr_requests ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.consent_logs ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.impersonation_requests ENABLE ROW LEVEL SECURITY;
+
+-- Priority 3 (HIGH): Remaining flagged public tables in the external project
+-- ALTER TABLE public.alembic_version ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.agencies ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.branches ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.agency_users ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.agency_onboarding ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.agency_metrics_daily ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.agency_commissions ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.roles ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.role_permissions ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.permissions ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.user_roles ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.properties ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.property_price_history ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.property_availability ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.property_licences ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.property_inspections ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.inspection_items ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.property_offers ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.tenancies ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.tenancy_tenants ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.deposit_registrations ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.rent_alerts ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.rent_reminder_log ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.section8_notices ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.meter_readings ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.key_sets ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.key_movements ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.viewings ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.viewing_feedback ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.leads ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.lead_classifications ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.lead_preferences ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.web_lead_forms ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.web_lead_submissions ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.escalation_rules ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.deals ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.task_lists ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.task_templates ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.task_template_items ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.task_attachments ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.documents ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.contract_templates ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.compliance_checklist_items ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.compliance_certificates ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.data_retention_policies ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.maintenance_tickets ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.maintenance_timeline_events ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.maintenance_callouts ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.maintenance_invoices ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.maintenance_expenses ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.conversations ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.chat_rooms ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.chat_members ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.chat_messages ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.portal_branch_links ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.contact_portal_access ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.portal_message_threads ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.portal_messages ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.portal_send_logs ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.portal_listings ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.analytics_chat_sessions ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.crm_chat_sessions ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.ai_agent_sessions ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.agent_memories ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.agent_calendars ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.agent_performance ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.agent_routing_decisions ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.graph_threads ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.graph_checkpoints ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.graph_messages ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.graph_tool_executions ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.graph_node_executions ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.conversation_state_snapshots ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.operator_runs ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.operator_run_logs ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.operator_schedules ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.workflow_executions ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.scheduled_emails ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.recurring_emails ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.scheduled_outreach ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.call_logs ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.calendar_events ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.activity_logs ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.report_definitions ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.google_sync_states ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.geocode_cache ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.import_batches ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.import_job_chunks ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.import_dlq ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.staging_properties ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.contact_property_jobs ENABLE ROW LEVEL SECURITY;
+
+-- Note for Rollback (Section A):
+-- If enabling RLS breaks an unexpected PostgREST client query, either add
+-- explicit agency/user-scoped policies or temporarily revert a specific table:
+-- ALTER TABLE public.<table_name> DISABLE ROW LEVEL SECURITY;
+
+
+-- -----------------------------------------------------------------------------
+-- SECTION B: WHATSAPP CRM DATABASE (db.htkjdjhtzcsqepyacwqi.supabase.co)
+-- Optional defense-in-depth hardening (all 22 tables already have RLS enabled)
+-- -----------------------------------------------------------------------------
+-- 1. Align whatsapp_lid_map policy role from {public} to {authenticated} and
+--    use user_has_org_access(organization_id) consistently with other tables:
+-- DROP POLICY IF EXISTS whatsapp_lid_map_org_isolation ON public.whatsapp_lid_map;
+-- CREATE POLICY whatsapp_lid_map_org_isolation
+--   ON public.whatsapp_lid_map
+--   FOR ALL
+--   TO authenticated
+--   USING (public.user_has_org_access(organization_id))
+--   WITH CHECK (public.user_has_org_access(organization_id));
+-- GRANT ALL ON public.whatsapp_lid_map TO service_role;
+
+-- 2. Revoke TRUNCATE (not controlled by RLS) from anon and authenticated
+--    across all 22 WhatsApp CRM public tables:
+-- REVOKE TRUNCATE ON ALL TABLES IN SCHEMA public FROM anon, authenticated;

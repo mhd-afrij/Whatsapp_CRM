@@ -7,7 +7,6 @@ import type { AuthUser } from "@whatsapp-crm/shared";
 import {
   ArrowLeftRight,
   BarChart3,
-  Bell,
   Calendar,
   ChevronDown,
   ChevronLeft,
@@ -28,7 +27,12 @@ import {
   X,
 } from "lucide-react";
 import { apiRequest, setStoredToken } from "@/lib/api";
+import { closeWhatsAppSocket } from "@/lib/socket";
 import { cn } from "@/lib/utils";
+import {
+  NotificationsBell,
+  type AppNotification,
+} from "@/components/crm/NotificationsBell";
 
 interface NavItem {
   label: string;
@@ -63,6 +67,7 @@ interface AppShellProps {
   searchValue?: string;
   onSearchChange?: (value: string) => void;
   fullBleed?: boolean;
+  notifications?: AppNotification[];
 }
 
 export function AppShell({
@@ -71,6 +76,7 @@ export function AppShell({
   searchValue,
   onSearchChange,
   fullBleed = false,
+  notifications = [],
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
@@ -97,10 +103,12 @@ export function AppShell({
       await apiRequest("/api/v1/auth/logout", { method: "POST" });
     } catch {
       // Ignore network errors on logout
+    } finally {
+      closeWhatsAppSocket();
+      setStoredToken(null);
+      setCurrentUser(null);
+      router.push("/login");
     }
-    setStoredToken(null);
-    setCurrentUser(null);
-    router.push("/login");
   }
 
   return (
@@ -273,12 +281,13 @@ export function AppShell({
       {/* Main Content Wrapper */}
       <div
         className={cn(
-          "flex-1 flex flex-col min-h-dvh min-w-0 transition-all duration-200",
+          "flex-1 flex flex-col min-w-0 transition-all duration-200",
+          fullBleed ? "h-dvh overflow-hidden" : "min-h-dvh",
           collapsed ? "lg:ms-16" : "lg:ms-64",
         )}
       >
         {/* TopAppBar */}
-        <header className="sticky top-0 z-30 flex justify-between items-center px-4 sm:px-6 h-16 w-full backdrop-blur-xl bg-[#070B14]/75 border-b border-white/[0.06] gap-3">
+        <header className="sticky top-0 z-30 shrink-0 flex justify-between items-center px-4 sm:px-6 h-16 w-full backdrop-blur-xl bg-[#070B14]/75 border-b border-white/[0.06] gap-3">
           <div className="flex items-center space-x-3 flex-1 min-w-0 max-w-md">
             <button
               type="button"
@@ -312,20 +321,18 @@ export function AppShell({
           {/* Trailing Actions */}
           <div className="flex items-center space-x-2 sm:space-x-3 shrink-0">
             <Link
-              href="/inbox"
+              href="/inbox?newChat=1"
+              onClick={() => {
+                if (typeof window !== "undefined") {
+                  window.dispatchEvent(new CustomEvent("crm:open-new-chat"));
+                }
+              }}
               className="bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 text-[14px] leading-5 font-semibold px-3 sm:px-4 py-2 rounded-lg flex items-center space-x-2 transition shadow-[0_0_20px_rgba(16,185,129,0.25)]"
             >
               <Plus className="w-4 h-4" />
               <span className="hidden sm:inline">Quick Create</span>
             </Link>
-            <button
-              type="button"
-              aria-label="Notifications"
-              className="relative p-2 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition"
-            >
-              <Bell className="w-5 h-5" />
-              <span className="absolute top-1.5 end-1.5 w-2 h-2 bg-error rounded-full" />
-            </button>
+            <NotificationsBell items={notifications} />
             <div className="h-6 w-px bg-border mx-1" />
             <div className="flex items-center space-x-3 p-1 rounded-lg">
               <div className="w-8 h-8 rounded-full bg-primary/15 text-primary font-bold text-xs flex items-center justify-center shrink-0">
@@ -364,7 +371,7 @@ export function AppShell({
         {/* Main Workspace Canvas */}
         <main
           className={cn(
-            "flex-1 bg-background",
+            "flex-1 min-h-0 bg-background",
             fullBleed ? "flex overflow-hidden" : "p-6 overflow-y-auto",
           )}
         >

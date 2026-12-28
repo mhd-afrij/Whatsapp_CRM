@@ -2,12 +2,30 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 
+import { crmRepository } from "../../db/crm.repository";
 import { AppError } from "../auth/errors";
 import {
   WhatsAppAuthStore,
   type AuthStatePersistence,
 } from "./whatsapp.auth-store";
-import { whatsappRepository } from "./whatsapp.repository";
+import {
+  InMemoryAccountLockProvider,
+  type AccountLockProvider,
+} from "./whatsapp.lock";
+import {
+  whatsappRepository,
+  type ChatListOptions,
+  type MessageListOptions,
+} from "./whatsapp.repository";
+import { DEFAULT_ORGANIZATION_ID } from "../settings/settings.service";
+import { whatsappMediaService } from "./whatsapp-media.service";
+import { webmToOggOpus } from "./webm-to-ogg";
+import { normalizePhoneDigits } from "./phone";
+import {
+  formatPhoneDisplay,
+  parseBaileysMessage,
+  resolveDisplayName,
+} from "./whatsapp-message-parser";
 import type {
   WhatsAppAccountRecord,
   WhatsAppChatRecord,
@@ -42,8 +60,11 @@ interface IncomingMessageShape {
   key?: {
     id?: string;
     remoteJid?: string;
+    remoteJidAlt?: string;
+    participant?: string;
     fromMe?: boolean;
   };
+  pushName?: string;
   message?: any;
   messageTimestamp?: number | { toNumber?: () => number } | LongLike;
 }
@@ -58,18 +79,33 @@ const QR_TTL_MS = 60_000;
 const RESTORE_CONCURRENCY = 3;
 
 const RECEIPT_STATUSES: Record<number, string> = {
+  0: "failed",
+  1: "pending",
   2: "sent",
   3: "delivered",
   4: "read",
   5: "read",
 };
 
+function receiptEpochToIso(raw: unknown): string | undefined {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  const ms = num > 1_000_000_000_000 ? num : num * 1000;
+  return new Date(ms).toISOString();
+}
+
 function phoneFromJid(jid: string): string {
   return (jid.split("@")[0] ?? "").split(":")[0]?.replace(/\D/g, "") ?? "";
 }
 
 function toJid(to: string): string {
-  return to.includes("@") ? to : `${to.replace(/\D/g, "")}@s.whatsapp.net`;
+  if (to.includes("@")) {
+    if (to.endsWith("@g.us") || to.endsWith("@lid")) return to;
+    const digits = normalizePhoneDigits(to);
+    return digits ? `${digits}@s.whatsapp.net` : to;
+  }
+  const digits = normalizePhoneDigits(to);
+  return `${digits || to.replace(/\D/g, "")}@s.whatsapp.net`;
 }
 
 function timestampOf(message: IncomingMessageShape): string {
@@ -87,46 +123,19 @@ function timestampOf(message: IncomingMessageShape): string {
     : new Date().toISOString();
 }
 
-function messageContent(message: any): {
-  type: string;
-  content: string | null;
-} {
-  if (!message) return { type: "unknown", content: null };
-  if (typeof message.conversation === "string") {
-    return { type: "text", content: message.conversation };
-  }
-  if (typeof message.extendedTextMessage?.text === "string") {
-    return { type: "text", content: message.extendedTextMessage.text };
-  }
-  const caption =
-    message.imageMessage?.caption ??
-    message.videoMessage?.caption ??
-    message.documentMessage?.caption;
-  if (typeof caption === "string") {
-    return { type: "media", content: caption };
-  }
-  const mediaType = [
-    "imageMessage",
-    "videoMessage",
-    "audioMessage",
-    "documentMessage",
-    "stickerMessage",
-  ].find((key) => Boolean(message[key]));
-  return { type: mediaType ? "media" : "unknown", content: null };
-}
-
-/**
- * Manages independent @whiskeysockets/baileys sockets per WhatsApp account.
- *
- * Deployment constraint: exactly one server instance may own an account.
- * There is no distributed lock, so horizontal scaling would open competing
- * sockets for the same session.
- */
 export class WhatsAppManager extends EventEmitter {
   private readonly runtimes = new Map<string, AccountRuntime>();
   private readonly locks = new Map<string, Promise<unknown>>();
+  private readonly idempotencyMap = new Map<string, WhatsAppMessageRecord>();
+  private readonly accountLockProvider: AccountLockProvider =
+    new InMemoryAccountLockProvider();
+  private readonly groupSubjectCache = new Map<string, string>();
   private initialized = false;
   private shuttingDown = false;
+
+  getAccountLockProvider(): AccountLockProvider {
+    return this.accountLockProvider;
+  }
 
   private runExclusive<T>(
     accountId: string,
@@ -288,13 +297,27 @@ export class WhatsAppManager extends EventEmitter {
     name: string,
     isDefault = false,
   ): Promise<WhatsAppAccountRecord> {
-    if (isDefault) {
-      const existing = await whatsappRepository.listAccounts(userId);
-      for (const account of existing) {
-        await whatsappRepository.updateAccount(account.id, userId, {
-          isDefault: false,
-        });
+    const isAdmin = await whatsappRepository.isAdminUser(userId);
+    let effectiveDefault = isDefault;
+    if (isAdmin && !effectiveDefault) {
+      const all = await whatsappRepository.listAllAccounts();
+      const hasSharedDefault = all.some((a) => a.isDefault);
+      if (!hasSharedDefault) {
+        effectiveDefault = true;
       }
+    }
+
+    if (effectiveDefault) {
+      const existing = await whatsappRepository.listAccounts(userId);
+      await Promise.all(
+        existing
+          .filter((account) => account.isDefault)
+          .map((account) =>
+            whatsappRepository.updateAccount(account.id, userId, {
+              isDefault: false,
+            }),
+          ),
+      );
     }
 
     const now = new Date().toISOString();
@@ -304,13 +327,22 @@ export class WhatsAppManager extends EventEmitter {
       name,
       phoneNumber: null,
       status: "DISCONNECTED",
-      isDefault,
+      isDefault: effectiveDefault,
       lastConnectedAt: null,
       createdAt: now,
       updatedAt: now,
     };
 
     await whatsappRepository.createAccount(account);
+    await whatsappRepository.recordEvent(account.id, "account.created", {
+      name: account.name,
+    });
+    await crmRepository.addAuditLog(
+      "WA",
+      `Created WhatsApp account (${account.name})`,
+      `Account ${account.id} by user ${userId}`,
+      "WhatsApp",
+    );
     this.runtimes.set(account.id, this.createRuntime(account));
     this.emit("whatsapp:account:created", {
       accountId: account.id,
@@ -325,6 +357,19 @@ export class WhatsAppManager extends EventEmitter {
     userId: string,
     updates: { name?: string; isDefault?: boolean },
   ): Promise<WhatsAppAccountRecord | null> {
+    if (updates.isDefault === true) {
+      const existingList = await whatsappRepository.listAccounts(userId);
+      await Promise.all(
+        existingList
+          .filter((acc) => acc.id !== accountId && acc.isDefault)
+          .map((acc) =>
+            whatsappRepository.updateAccount(acc.id, userId, {
+              isDefault: false,
+            }),
+          ),
+      );
+    }
+
     const updated = await whatsappRepository.updateAccount(
       accountId,
       userId,
@@ -333,7 +378,7 @@ export class WhatsAppManager extends EventEmitter {
     if (!updated) return null;
 
     const runtime = this.runtimes.get(accountId);
-    if (runtime && runtime.account.userId === userId) {
+    if (runtime) {
       runtime.account.name = updated.name;
       runtime.account.isDefault = updated.isDefault;
       runtime.account.updatedAt = updated.updatedAt;
@@ -349,6 +394,8 @@ export class WhatsAppManager extends EventEmitter {
 
   async deleteAccount(accountId: string, userId: string): Promise<boolean> {
     return this.runExclusive(accountId, async () => {
+      const manageable = await whatsappRepository.canManageAccount(accountId, userId);
+      if (!manageable) return false;
       const runtime = await this.ensureRuntime(accountId, userId);
       if (runtime) await this.stopRuntime(runtime);
 
@@ -359,6 +406,12 @@ export class WhatsAppManager extends EventEmitter {
       if (!deleted) return false;
 
       this.runtimes.delete(accountId);
+      await crmRepository.addAuditLog(
+        "WA",
+        `Deleted WhatsApp account (${accountId})`,
+        `Removed by user ${userId}`,
+        "WhatsApp",
+      );
       this.emit("whatsapp:account:deleted", { accountId, userId });
       return true;
     });
@@ -393,6 +446,8 @@ export class WhatsAppManager extends EventEmitter {
     userId: string,
   ): Promise<WhatsAppAccountRecord | null> {
     return this.runExclusive(accountId, async () => {
+      const manageable = await whatsappRepository.canManageAccount(accountId, userId);
+      if (!manageable) return null;
       const runtime = await this.ensureRuntime(accountId, userId);
       if (!runtime) return null;
       // A manual connect starts a fresh retry budget; the automatic
@@ -408,6 +463,11 @@ export class WhatsAppManager extends EventEmitter {
     // One socket per account: never open a second one (e.g. while a QR is
     // showing) just because the user clicked Connect again.
     if (runtime.socket) {
+      return runtime.account;
+    }
+
+    const lock = await this.accountLockProvider.acquire(runtime.account.id);
+    if (!lock) {
       return runtime.account;
     }
 
@@ -449,6 +509,13 @@ export class WhatsAppManager extends EventEmitter {
 
       socket.ev.on("creds.update", () => {
         store.saveCreds();
+        void store.flush().catch((err) => {
+          console.error(
+            `[whatsapp] failed to flush credentials for ${runtime.account.id}: ${
+              err instanceof Error ? err.message : "unknown error"
+            }`,
+          );
+        });
       });
       socket.ev.on("connection.update", (update: ConnectionUpdate) => {
         void this.handleConnectionUpdate(
@@ -464,11 +531,22 @@ export class WhatsAppManager extends EventEmitter {
       socket.ev.on("messages.update", (updates: any[]) => {
         void this.handleMessagesUpdate(runtime, updates);
       });
+      socket.ev.on("message-receipt.update", (receipts: any[]) => {
+        void this.handleReceiptUpdate(runtime, receipts);
+      });
+      socket.ev.on(
+        "messaging-history.set",
+        (payload: { chats?: any[]; contacts?: any[]; messages?: any[] }) => {
+          void this.handleHistorySync(runtime, payload);
+        },
+      );
 
       return runtime.account;
     } catch (error) {
       await this.failRuntime(runtime, error);
       return runtime.account;
+    } finally {
+      await lock.release();
     }
   }
 
@@ -477,6 +555,8 @@ export class WhatsAppManager extends EventEmitter {
     userId: string,
   ): Promise<boolean> {
     return this.runExclusive(accountId, async () => {
+      const manageable = await whatsappRepository.canManageAccount(accountId, userId);
+      if (!manageable) return false;
       const runtime = await this.ensureRuntime(accountId, userId);
       if (!runtime) return false;
       await this.stopRuntime(runtime);
@@ -493,10 +573,19 @@ export class WhatsAppManager extends EventEmitter {
   /** Explicit unlink: disconnect and discard the saved session. */
   async unlinkAccount(accountId: string, userId: string): Promise<boolean> {
     return this.runExclusive(accountId, async () => {
+      const manageable = await whatsappRepository.canManageAccount(accountId, userId);
+      if (!manageable) return false;
       const runtime = await this.ensureRuntime(accountId, userId);
       if (!runtime) return false;
       await this.stopRuntime(runtime, { clearSession: true });
       await this.setStatus(runtime, "DISCONNECTED");
+      await whatsappRepository.recordEvent(accountId, "account.unlinked", {});
+      await crmRepository.addAuditLog(
+        "WA",
+        `Unlinked WhatsApp session (${accountId})`,
+        `Unlinked by user ${userId}`,
+        "WhatsApp",
+      );
       this.emit("whatsapp:account:disconnected", {
         accountId,
         userId,
@@ -511,23 +600,93 @@ export class WhatsAppManager extends EventEmitter {
     userId: string,
     to: string,
     text: string,
+    options: {
+      idempotencyKey?: string;
+      queueIfOffline?: boolean;
+      quotedMessageId?: string;
+      quotedContent?: string;
+      quotedFromMe?: boolean;
+    } = {},
   ): Promise<WhatsAppMessageRecord> {
+    if (options.idempotencyKey) {
+      const cacheKey = `${accountId}:${options.idempotencyKey}`;
+      const existing = this.idempotencyMap.get(cacheKey);
+      if (existing) {
+        return existing;
+      }
+    }
+
     const runtime = await this.ensureRuntime(accountId, userId);
     if (!runtime) {
       throw new AppError(404, "not_found", "Account not found");
     }
+
+    let jid = toJid(to);
+    if (jid.endsWith("@lid")) {
+      const resolved = await whatsappRepository.resolveLidPhone(accountId, jid);
+      if (resolved) {
+        jid = `${normalizePhoneDigits(resolved)}@s.whatsapp.net`;
+      }
+    }
+    const contactId = !jid.endsWith("@lid") && !jid.endsWith("@g.us")
+      ? await whatsappRepository.findContactIdByPhone(phoneFromJid(jid))
+      : null;
+
     if (!runtime.socket || runtime.account.status !== "CONNECTED") {
-      throw new AppError(
-        409,
-        "not_connected",
-        "WhatsApp account is not connected",
-      );
+      if (!options.queueIfOffline) {
+        throw new AppError(
+          409,
+          "not_connected",
+          "WhatsApp account is not connected",
+        );
+      }
+
+      const queuedId = randomUUID();
+      const queuedRecord: WhatsAppMessageRecord = {
+        id: queuedId,
+        accountId,
+        contactId,
+        remoteJid: jid,
+        messageId: `queued:${queuedId}`,
+        direction: "outbound",
+        messageType: "text",
+        content: text,
+        mediaUrl: null,
+        status: "queued",
+        timestamp: new Date().toISOString(),
+      };
+      await whatsappRepository.insertMessage(queuedRecord);
+      await whatsappRepository.enqueueOutbox({
+        accountId,
+        contactId,
+        recipient: jid,
+        messageType: "text",
+        payload: {
+          text,
+          recordId: queuedId,
+          userId,
+          ...(options.idempotencyKey
+            ? { idempotencyKey: options.idempotencyKey }
+            : {}),
+        },
+        status: "pending",
+        attempts: 0,
+        nextRetryAt: new Date().toISOString(),
+      });
+      if (options.idempotencyKey) {
+        this.idempotencyMap.set(
+          `${accountId}:${options.idempotencyKey}`,
+          queuedRecord,
+        );
+      }
+      this.emit("whatsapp:message:updated", {
+        accountId,
+        userId,
+        message: queuedRecord,
+      });
+      return queuedRecord;
     }
 
-    const jid = toJid(to);
-    const contactId = await whatsappRepository.findContactIdByPhone(
-      phoneFromJid(jid),
-    );
     const recordId = randomUUID();
     const record: WhatsAppMessageRecord = {
       id: recordId,
@@ -541,11 +700,31 @@ export class WhatsAppManager extends EventEmitter {
       mediaUrl: null,
       status: "sending",
       timestamp: new Date().toISOString(),
+      ...(options.quotedMessageId
+        ? { quotedMessageId: options.quotedMessageId }
+        : {}),
+      ...(options.quotedContent
+        ? { quotedContent: options.quotedContent }
+        : {}),
     };
     await whatsappRepository.insertMessage(record);
 
     try {
-      const sent = await runtime.socket.sendMessage(jid, { text });
+      const sendOpts = options.quotedMessageId
+        ? {
+            quoted: {
+              key: {
+                remoteJid: jid,
+                fromMe: Boolean(options.quotedFromMe),
+                id: options.quotedMessageId,
+              },
+              message: {
+                conversation: options.quotedContent || "",
+              },
+            },
+          }
+        : undefined;
+      const sent = await runtime.socket.sendMessage(jid, { text }, sendOpts);
       const providerId =
         typeof sent?.key?.id === "string" && sent.key.id
           ? sent.key.id
@@ -560,6 +739,13 @@ export class WhatsAppManager extends EventEmitter {
         messageId: providerId,
         status: "sent",
       };
+
+      if (options.idempotencyKey) {
+        this.idempotencyMap.set(
+          `${accountId}:${options.idempotencyKey}`,
+          message,
+        );
+      }
 
       const chat = await whatsappRepository.touchChat(accountId, jid, {
         lastMessageId: message.messageId,
@@ -588,18 +774,303 @@ export class WhatsAppManager extends EventEmitter {
     }
   }
 
+  async reactToMessage(
+    accountId: string,
+    userId: string,
+    remoteJid: string,
+    targetMessageId: string,
+    emoji: string,
+    fromMe: boolean,
+  ): Promise<void> {
+    const runtime = await this.ensureRuntime(accountId, userId);
+    if (!runtime || !runtime.socket || runtime.account.status !== "CONNECTED") {
+      throw new AppError(409, "not_connected", "WhatsApp account is not connected");
+    }
+    let jid = toJid(remoteJid);
+    if (jid.endsWith("@lid")) {
+      const resolved = await whatsappRepository.resolveLidPhone(accountId, jid);
+      if (resolved) jid = `${normalizePhoneDigits(resolved)}@s.whatsapp.net`;
+    }
+    await runtime.socket.sendMessage(jid, {
+      react: {
+        text: emoji,
+        key: { remoteJid: jid, fromMe, id: targetMessageId },
+      },
+    });
+  }
+
+  async deleteMessage(
+    accountId: string,
+    userId: string,
+    remoteJid: string,
+    targetMessageId: string,
+    scope: "everyone" | "me",
+    fromMe: boolean,
+  ): Promise<WhatsAppMessageRecord | null> {
+    const runtime = await this.ensureRuntime(accountId, userId);
+    if (!runtime) {
+      throw new AppError(404, "not_found", "Account not found");
+    }
+    let jid = toJid(remoteJid);
+    if (jid.endsWith("@lid")) {
+      const resolved = await whatsappRepository.resolveLidPhone(accountId, jid);
+      if (resolved) jid = `${normalizePhoneDigits(resolved)}@s.whatsapp.net`;
+    }
+    if (scope === "everyone") {
+      if (!runtime.socket || runtime.account.status !== "CONNECTED") {
+        throw new AppError(409, "not_connected", "WhatsApp account is not connected");
+      }
+      await runtime.socket.sendMessage(jid, {
+        delete: { remoteJid: jid, fromMe, id: targetMessageId },
+      });
+    }
+    const updated = await whatsappRepository.markMessageDeleted(
+      accountId,
+      targetMessageId,
+    );
+    if (updated) {
+      this.emit("whatsapp:message:updated", {
+        accountId,
+        userId,
+        message: updated,
+        status: updated.status,
+      });
+    }
+    return updated;
+  }
+
+  async sendMediaMessage(
+    accountId: string,
+    userId: string,
+    to: string,
+    params: {
+      messageType: "image" | "video" | "audio" | "voice" | "document";
+      buffer: Buffer;
+      mimeType: string;
+      fileName: string;
+      caption?: string | undefined;
+      mediaUrl?: string | null;
+    },
+  ): Promise<WhatsAppMessageRecord> {
+    const runtime = await this.ensureRuntime(accountId, userId);
+    if (!runtime) {
+      throw new AppError(404, "not_found", "Account not found");
+    }
+    if (!runtime.socket || runtime.account.status !== "CONNECTED") {
+      throw new AppError(
+        409,
+        "not_connected",
+        "WhatsApp account is not connected",
+      );
+    }
+
+    let jid = toJid(to);
+    if (jid.endsWith("@lid")) {
+      const resolved = await whatsappRepository.resolveLidPhone(accountId, jid);
+      if (resolved) {
+        jid = `${normalizePhoneDigits(resolved)}@s.whatsapp.net`;
+      }
+    }
+    const contactId =
+      !jid.endsWith("@lid") && !jid.endsWith("@g.us")
+        ? await whatsappRepository.findContactIdByPhone(phoneFromJid(jid))
+        : null;
+
+    const defaultContent =
+      params.messageType === "voice"
+        ? "Voice note"
+        : params.messageType === "audio"
+          ? "Audio"
+          : params.fileName;
+
+    const recordId = randomUUID();
+    const record: WhatsAppMessageRecord = {
+      id: recordId,
+      accountId,
+      contactId,
+      remoteJid: jid,
+      messageId: `local:${recordId}`,
+      direction: "outbound",
+      messageType: params.messageType,
+      content: params.caption?.trim() || defaultContent,
+      mediaUrl: params.mediaUrl ?? null,
+      status: "sending",
+      timestamp: new Date().toISOString(),
+    };
+    await whatsappRepository.insertMessage(record);
+
+    let outgoingAudioBuffer = params.buffer;
+    let outgoingAudioMime = params.mimeType;
+    if (params.messageType === "audio" || params.messageType === "voice") {
+      if (
+        outgoingAudioMime.startsWith("audio/webm") ||
+        outgoingAudioMime.startsWith("video/webm")
+      ) {
+        const ogg = webmToOggOpus(outgoingAudioBuffer);
+        if (ogg) {
+          outgoingAudioBuffer = ogg;
+          outgoingAudioMime = "audio/ogg; codecs=opus";
+        }
+      } else if (
+        params.messageType === "voice" &&
+        outgoingAudioMime.startsWith("audio/ogg")
+      ) {
+        outgoingAudioMime = "audio/ogg; codecs=opus";
+      }
+    }
+
+    const payload =
+      params.messageType === "image"
+        ? { image: params.buffer, caption: params.caption || undefined }
+        : params.messageType === "video"
+          ? { video: params.buffer, caption: params.caption || undefined }
+          : params.messageType === "audio" || params.messageType === "voice"
+            ? {
+                audio: outgoingAudioBuffer,
+                mimetype: outgoingAudioMime,
+                ptt: params.messageType === "voice",
+              }
+            : {
+                document: params.buffer,
+                mimetype: params.mimeType,
+                fileName: params.fileName,
+                caption: params.caption || undefined,
+              };
+
+    try {
+      const sent = await runtime.socket.sendMessage(jid, payload);
+      const providerId =
+        typeof sent?.key?.id === "string" && sent.key.id
+          ? sent.key.id
+          : record.messageId;
+      const updated = await whatsappRepository.updateMessage(
+        accountId,
+        recordId,
+        { messageId: providerId, status: "sent" },
+      );
+      const message = updated ?? {
+        ...record,
+        messageId: providerId,
+        status: "sent",
+      };
+      const chat = await whatsappRepository.touchChat(accountId, jid, {
+        lastMessageId: message.messageId,
+        lastMessageAt: message.timestamp,
+        unreadDelta: 0,
+        contactId,
+      });
+      this.emit("whatsapp:message:sent", { accountId, userId, message });
+      this.emit("whatsapp:chat:updated", { accountId, userId, chat });
+      return message;
+    } catch (error) {
+      const failed = await whatsappRepository
+        .updateMessage(accountId, recordId, { status: "failed" })
+        .catch(() => null);
+      this.emit("whatsapp:message:updated", {
+        accountId,
+        userId,
+        message: failed ?? { ...record, status: "failed" },
+      });
+      throw error;
+    }
+  }
+
+  async flushOutbox(accountId: string, userId: string): Promise<number> {
+    const runtime = this.runtimes.get(accountId);
+    if (!runtime?.socket || runtime.account.status !== "CONNECTED") {
+      return 0;
+    }
+    const pending = await whatsappRepository.listPendingOutbox(accountId);
+    let sentCount = 0;
+    for (const item of pending) {
+      await whatsappRepository.updateOutbox(accountId, item.id, {
+        status: "processing",
+      });
+      try {
+        const text = String(item.payload.text ?? "");
+        const recordId = String(item.payload.recordId ?? "");
+        const sent = await runtime.socket.sendMessage(item.recipient, { text });
+        const providerId =
+          typeof sent?.key?.id === "string" && sent.key.id
+            ? sent.key.id
+            : `outbox:${item.id}`;
+        await whatsappRepository.updateOutbox(accountId, item.id, {
+          status: "sent",
+        });
+        if (recordId) {
+          const updated = await whatsappRepository.updateMessage(
+            accountId,
+            recordId,
+            { messageId: providerId, status: "sent" },
+          );
+          if (updated) {
+            this.emit("whatsapp:message:sent", {
+              accountId,
+              userId,
+              message: updated,
+            });
+          }
+        }
+        sentCount += 1;
+      } catch {
+        const attempts = item.attempts + 1;
+        const failedPermanently = attempts >= 5;
+        const backoffMs = Math.min(30_000, 1000 * 2 ** attempts);
+        await whatsappRepository.updateOutbox(accountId, item.id, {
+          status: failedPermanently ? "failed" : "pending",
+          attempts,
+          nextRetryAt: failedPermanently
+            ? null
+            : new Date(Date.now() + backoffMs).toISOString(),
+        });
+      }
+    }
+    return sentCount;
+  }
+
+  async markChatRead(
+    accountId: string,
+    userId: string,
+    remoteJid: string,
+  ): Promise<WhatsAppChatRecord | null> {
+    const account = await this.getAccountForUser(accountId, userId);
+    if (!account) return null;
+    const chat = await whatsappRepository.touchChat(accountId, remoteJid, {
+      resetUnread: true,
+    });
+    this.emit("whatsapp:chat:updated", { accountId, userId, chat });
+    return chat;
+  }
+
+  async getAccountDetails(accountId: string, userId: string) {
+    const account = await this.getAccountForUser(accountId, userId);
+    if (!account) return null;
+    const [stats, recentEvents] = await Promise.all([
+      whatsappRepository.getAccountStats(accountId),
+      whatsappRepository.listEvents(accountId, 15),
+    ]);
+    return {
+      account,
+      stats,
+      recentEvents,
+      health: this.getHealth(),
+    };
+  }
+
   async listMessages(
     accountId: string,
     userId: string,
+    options?: MessageListOptions,
   ): Promise<WhatsAppMessageRecord[]> {
-    return whatsappRepository.listMessages(accountId, userId);
+    return whatsappRepository.listMessages(accountId, userId, options);
   }
 
   async listChats(
     accountId: string,
     userId: string,
+    options?: ChatListOptions,
   ): Promise<WhatsAppChatRecord[]> {
-    return whatsappRepository.listChats(accountId, userId);
+    return whatsappRepository.listChats(accountId, userId, options);
   }
 
   async shutdown(): Promise<void> {
@@ -643,7 +1114,8 @@ export class WhatsAppManager extends EventEmitter {
   ): Promise<AccountRuntime | null> {
     const existing = this.runtimes.get(accountId);
     if (existing) {
-      return existing.account.userId === userId ? existing : null;
+      const allowed = await this.getAccountForUser(accountId, userId);
+      return allowed ? existing : null;
     }
     const account = await whatsappRepository.findAccount(accountId, userId);
     if (!account) return null;
@@ -678,6 +1150,14 @@ export class WhatsAppManager extends EventEmitter {
         qr: null,
         expiresAt: null,
       });
+      await whatsappRepository.recordEvent(
+        runtime.account.id,
+        "connection.open",
+        { phoneNumber: phone || null },
+      );
+      void this.flushOutbox(runtime.account.id, runtime.account.userId).catch(
+        () => undefined,
+      );
       return;
     }
 
@@ -757,6 +1237,298 @@ export class WhatsAppManager extends EventEmitter {
     runtime.qrExpiresAt = null;
   }
 
+  private async resolveChatIdentity(
+    runtime: AccountRuntime,
+    message: IncomingMessageShape,
+    remoteJid: string,
+  ): Promise<{
+    isGroup: boolean;
+    groupSubject: string | null;
+    resolvedPhone: string | null;
+    lidJid: string | null;
+    contactId: string | null;
+    chatName: string;
+  }> {
+    const isGroup = remoteJid.endsWith("@g.us");
+    let groupSubject: string | null = null;
+    if (isGroup) {
+      const cacheKey = `${runtime.account.id}:${remoteJid}`;
+      groupSubject = this.groupSubjectCache.get(cacheKey) ?? null;
+      if (!groupSubject && typeof runtime.socket?.groupMetadata === "function") {
+        try {
+          const meta = await runtime.socket.groupMetadata(remoteJid);
+          if (typeof meta?.subject === "string" && meta.subject.trim()) {
+            const subject = meta.subject.trim();
+            groupSubject = subject;
+            this.groupSubjectCache.set(cacheKey, subject);
+          }
+        } catch {
+          // Group metadata fetch is best-effort.
+        }
+      }
+      return {
+        isGroup: true,
+        groupSubject,
+        resolvedPhone: null,
+        lidJid: null,
+        contactId: null,
+        chatName: resolveDisplayName({ jid: remoteJid, groupSubject }),
+      };
+    }
+
+    const isLid = remoteJid.endsWith("@lid");
+    let resolvedPhone: string | null = null;
+    if (isLid) {
+      const altJid = message.key?.remoteJidAlt;
+      if (typeof altJid === "string" && !altJid.endsWith("@lid")) {
+        resolvedPhone = phoneFromJid(altJid) || null;
+        if (resolvedPhone) {
+          await whatsappRepository.saveLidMapping(
+            runtime.account.id,
+            remoteJid,
+            altJid,
+            resolvedPhone,
+          );
+        }
+      }
+      if (!resolvedPhone) {
+        const lidMapper = runtime.socket?.signalRepository?.lidMapping;
+        if (typeof lidMapper?.getPNForLID === "function") {
+          try {
+            const pnJid = await lidMapper.getPNForLID(remoteJid);
+            if (typeof pnJid === "string" && !pnJid.endsWith("@lid")) {
+              resolvedPhone = phoneFromJid(pnJid) || null;
+              if (resolvedPhone) {
+                await whatsappRepository.saveLidMapping(
+                  runtime.account.id,
+                  remoteJid,
+                  pnJid,
+                  resolvedPhone,
+                );
+              }
+            }
+          } catch {
+            // LID lookup is best-effort.
+          }
+        }
+      }
+      if (!resolvedPhone) {
+        resolvedPhone = await whatsappRepository.resolveLidPhone(
+          runtime.account.id,
+          remoteJid,
+        );
+      }
+    } else {
+      resolvedPhone = phoneFromJid(remoteJid) || null;
+    }
+
+    const contactId = resolvedPhone
+      ? await whatsappRepository.findContactIdByPhone(resolvedPhone)
+      : null;
+    const chatName = resolveDisplayName({
+      jid: remoteJid,
+      pushName: message.pushName ?? null,
+      resolvedPhone: formatPhoneDisplay(resolvedPhone),
+    });
+
+    return {
+      isGroup: false,
+      groupSubject: null,
+      resolvedPhone,
+      lidJid: isLid ? remoteJid : null,
+      contactId,
+      chatName,
+    };
+  }
+
+  private async handleHistorySync(
+    runtime: AccountRuntime,
+    payload: { chats?: any[]; contacts?: any[]; messages?: any[] },
+  ): Promise<void> {
+    for (const contact of payload.contacts ?? []) {
+      try {
+        const lid =
+          typeof contact?.lid === "string" && contact.lid.endsWith("@lid")
+            ? contact.lid
+            : typeof contact?.id === "string" && contact.id.endsWith("@lid")
+              ? contact.id
+              : null;
+        const rawPhone =
+          typeof contact?.phoneNumber === "string"
+            ? contact.phoneNumber
+            : typeof contact?.id === "string" &&
+                contact.id.endsWith("@s.whatsapp.net")
+              ? phoneFromJid(contact.id)
+              : null;
+        const digits = rawPhone ? normalizePhoneDigits(rawPhone) : "";
+        if (lid && digits.length >= 7) {
+          await whatsappRepository.saveLidMapping(
+            runtime.account.id,
+            lid,
+            `${digits}@s.whatsapp.net`,
+            digits,
+          );
+        }
+      } catch {
+        // Ignore malformed contact entry in history sync.
+      }
+    }
+
+    const touchedChats = new Map<string, WhatsAppChatRecord>();
+
+    for (const rawChat of payload.chats ?? []) {
+      try {
+        const remoteJid =
+          typeof rawChat?.id === "string" ? rawChat.id : "";
+        if (
+          !remoteJid ||
+          remoteJid === "status@broadcast" ||
+          remoteJid.endsWith("@newsletter")
+        ) {
+          continue;
+        }
+        let effectiveJid = remoteJid;
+        let resolvedPhone: string | null = null;
+        const isGroup = remoteJid.endsWith("@g.us");
+        if (!isGroup && remoteJid.endsWith("@lid")) {
+          const mapped = await whatsappRepository.resolveLidPhone(
+            runtime.account.id,
+            remoteJid,
+          );
+          if (mapped) {
+            resolvedPhone = mapped;
+            effectiveJid = `${normalizePhoneDigits(mapped)}@s.whatsapp.net`;
+          }
+        } else if (!isGroup && remoteJid.endsWith("@s.whatsapp.net")) {
+          resolvedPhone = normalizePhoneDigits(phoneFromJid(remoteJid));
+        }
+
+        const rawTs = Number(rawChat?.conversationTimestamp ?? 0);
+        const lastMessageAt =
+          Number.isFinite(rawTs) && rawTs > 0
+            ? new Date(rawTs * 1000).toISOString()
+            : new Date().toISOString();
+        const chatName =
+          typeof rawChat?.name === "string" && rawChat.name.trim()
+            ? rawChat.name.trim()
+            : resolvedPhone
+              ? formatPhoneDisplay(resolvedPhone)
+              : null;
+        const contactId = resolvedPhone
+          ? await whatsappRepository.findContactIdByPhone(resolvedPhone)
+          : null;
+
+        const chat = await whatsappRepository.touchChat(
+          runtime.account.id,
+          effectiveJid,
+          {
+            lastMessageAt,
+            unreadDelta: 0,
+            contactId,
+            chatName,
+            isGroup,
+            resolvedPhone,
+            lidJid: remoteJid.endsWith("@lid") ? remoteJid : null,
+          },
+        );
+        touchedChats.set(chat.id, chat);
+      } catch {
+        // Continue syncing remaining chats.
+      }
+    }
+
+    for (const raw of payload.messages ?? []) {
+      const message = raw as IncomingMessageShape;
+      const messageId = message.key?.id;
+      const remoteJid = message.key?.remoteJid;
+      if (!messageId || !remoteJid) continue;
+      if (
+        remoteJid === "status@broadcast" ||
+        remoteJid.endsWith("@newsletter")
+      ) {
+        continue;
+      }
+
+      try {
+        const parsed = parseBaileysMessage(message.message);
+        if (parsed.skip || parsed.isDeleted || parsed.isEdited) continue;
+
+        const timestamp = timestampOf(message);
+        const identity = await this.resolveChatIdentity(
+          runtime,
+          message,
+          remoteJid,
+        );
+        const effectiveJid =
+          !identity.isGroup && identity.resolvedPhone
+            ? `${normalizePhoneDigits(identity.resolvedPhone)}@s.whatsapp.net`
+            : remoteJid;
+
+        const fromMe = Boolean(message.key?.fromMe);
+        const senderJid = fromMe
+          ? runtime.account.phoneNumber
+            ? `${normalizePhoneDigits(runtime.account.phoneNumber)}@s.whatsapp.net`
+            : null
+          : (message.key?.participant ?? remoteJid);
+        const senderName =
+          !fromMe &&
+          typeof message.pushName === "string" &&
+          message.pushName.trim()
+            ? message.pushName.trim()
+            : null;
+
+        const record: WhatsAppMessageRecord = {
+          id: randomUUID(),
+          accountId: runtime.account.id,
+          contactId: identity.contactId,
+          remoteJid: effectiveJid,
+          messageId,
+          direction: fromMe ? "outbound" : "inbound",
+          messageType: parsed.type,
+          content: parsed.content,
+          mediaUrl: null,
+          status: fromMe ? "sent" : "received",
+          timestamp,
+          senderJid,
+          senderName,
+          quotedMessageId: parsed.quotedMessageId ?? null,
+          quotedContent: parsed.quotedContent ?? null,
+          isEdited: false,
+          isDeleted: false,
+        };
+
+        const inserted = await whatsappRepository.insertMessage(record);
+        if (!inserted) continue;
+
+        const chat = await whatsappRepository.touchChat(
+          runtime.account.id,
+          effectiveJid,
+          {
+            lastMessageId: messageId,
+            lastMessageAt: timestamp,
+            unreadDelta: 0,
+            contactId: identity.contactId,
+            chatName: identity.chatName,
+            isGroup: identity.isGroup,
+            resolvedPhone: identity.resolvedPhone,
+            lidJid: identity.lidJid,
+          },
+        );
+        touchedChats.set(chat.id, chat);
+      } catch {
+        // Continue syncing remaining history messages.
+      }
+    }
+
+    for (const chat of touchedChats.values()) {
+      this.emit("whatsapp:chat:updated", {
+        accountId: runtime.account.id,
+        userId: runtime.account.userId,
+        chat,
+      });
+    }
+  }
+
   private async handleMessagesUpsert(
     runtime: AccountRuntime,
     payload: MessagesUpsertPayload,
@@ -775,24 +1547,118 @@ export class WhatsAppManager extends EventEmitter {
       }
 
       try {
-        const { type, content } = messageContent(message.message);
-        const timestamp = timestampOf(message);
-        const contactId =
-          await whatsappRepository.findContactIdByPhone(
-            phoneFromJid(remoteJid),
+        const parsed = parseBaileysMessage(message.message);
+        if (parsed.skip) continue;
+
+        if (parsed.isDeleted && parsed.deletedTargetId) {
+          const deleted = await whatsappRepository.markMessageDeleted(
+            runtime.account.id,
+            parsed.deletedTargetId,
           );
+          if (deleted) {
+            this.emit("whatsapp:message:updated", {
+              accountId: runtime.account.id,
+              userId: runtime.account.userId,
+              message: deleted,
+              status: deleted.status,
+            });
+          }
+          continue;
+        }
+
+        if (parsed.isEdited && parsed.editedTargetId) {
+          const edited = await whatsappRepository.markMessageEdited(
+            runtime.account.id,
+            parsed.editedTargetId,
+            parsed.content,
+          );
+          if (edited) {
+            this.emit("whatsapp:message:updated", {
+              accountId: runtime.account.id,
+              userId: runtime.account.userId,
+              message: edited,
+              status: edited.status,
+            });
+          }
+          continue;
+        }
+
+        const timestamp = timestampOf(message);
+        const identity = await this.resolveChatIdentity(
+          runtime,
+          message,
+          remoteJid,
+        );
+        const senderJid = message.key?.participant ?? remoteJid;
+        const senderName =
+          typeof message.pushName === "string" && message.pushName.trim()
+            ? message.pushName.trim()
+            : null;
+
+        const effectiveJid =
+          !identity.isGroup && identity.resolvedPhone
+            ? `${normalizePhoneDigits(identity.resolvedPhone)}@s.whatsapp.net`
+            : remoteJid;
+
+        let mediaUrl: string | null = null;
+        if (
+          parsed.type === "image" ||
+          parsed.type === "video" ||
+          parsed.type === "audio" ||
+          parsed.type === "voice" ||
+          parsed.type === "document" ||
+          parsed.type === "sticker"
+        ) {
+          try {
+            const baileys = (await import("@whiskeysockets/baileys")) as any;
+            if (typeof baileys.downloadMediaMessage === "function") {
+              const buffer = (await baileys.downloadMediaMessage(
+                raw,
+                "buffer",
+                {},
+                {
+                  logger: console as any,
+                  reuploadRequest: runtime.socket?.updateMediaMessage,
+                },
+              )) as Buffer;
+              if (Buffer.isBuffer(buffer) && buffer.length > 0) {
+                const mime = parsed.mimeType || "application/octet-stream";
+                const savedMedia = await whatsappMediaService.uploadMedia({
+                  organizationId:
+                    runtime.account.organizationId ?? DEFAULT_ORGANIZATION_ID,
+                  accountId: runtime.account.id,
+                  chatId: "inbound",
+                  userId: runtime.account.userId,
+                  fileName: parsed.fileName || `${parsed.type}-${messageId}`,
+                  mimeType: mime,
+                  buffer,
+                });
+                mediaUrl = `/api/whatsapp/media/${savedMedia.id}/content`;
+              }
+            }
+          } catch {
+            // Best-effort media download; keep message text/type even if download fails.
+          }
+        }
+
         const record: WhatsAppMessageRecord = {
           id: randomUUID(),
           accountId: runtime.account.id,
-          contactId,
-          remoteJid,
+          contactId: identity.contactId,
+          remoteJid: effectiveJid,
           messageId,
           direction: "inbound",
-          messageType: type,
-          content,
-          mediaUrl: null,
+          messageType: parsed.type,
+          content: parsed.content,
+          mediaUrl,
           status: "received",
           timestamp,
+          senderJid,
+          senderName,
+          quotedMessageId: parsed.quotedMessageId ?? null,
+          quotedContent: parsed.quotedContent ?? null,
+          isEdited: Boolean(parsed.isEdited),
+          isDeleted: false,
         };
 
         const inserted = await whatsappRepository.insertMessage(record);
@@ -800,12 +1666,16 @@ export class WhatsAppManager extends EventEmitter {
 
         const chat = await whatsappRepository.touchChat(
           runtime.account.id,
-          remoteJid,
+          effectiveJid,
           {
             lastMessageId: messageId,
             lastMessageAt: timestamp,
             unreadDelta: payload.type === "notify" ? 1 : 0,
-            contactId,
+            contactId: identity.contactId,
+            chatName: identity.chatName,
+            isGroup: identity.isGroup,
+            resolvedPhone: identity.resolvedPhone,
+            lidJid: identity.lidJid,
           },
         );
 
@@ -829,6 +1699,49 @@ export class WhatsAppManager extends EventEmitter {
     }
   }
 
+  private async handleReceiptUpdate(
+    runtime: AccountRuntime,
+    receipts: any[],
+  ): Promise<void> {
+    for (const item of receipts ?? []) {
+      const messageId = item?.key?.id;
+      if (typeof messageId !== "string") continue;
+      const rec = item?.receipt;
+      const status =
+        rec?.readTimestamp || rec?.playedTimestamp
+          ? "read"
+          : rec?.receiptTimestamp
+            ? "delivered"
+            : null;
+      if (!status) continue;
+      const eventTimestamp =
+        receiptEpochToIso(rec?.readTimestamp ?? rec?.playedTimestamp) ??
+        receiptEpochToIso(rec?.receiptTimestamp);
+
+      try {
+        const message = await whatsappRepository.updateMessageStatus(
+          runtime.account.id,
+          messageId,
+          status,
+          eventTimestamp,
+        );
+        if (!message) continue;
+        this.emit("whatsapp:message:updated", {
+          accountId: runtime.account.id,
+          userId: runtime.account.userId,
+          message,
+          status: message.status,
+        });
+      } catch (error) {
+        console.error(
+          `[whatsapp] failed to process receipt update for account ${
+            runtime.account.id
+          }: ${error instanceof Error ? error.message : "unknown error"}`,
+        );
+      }
+    }
+  }
+
   private async handleMessagesUpdate(
     runtime: AccountRuntime,
     updates: any[],
@@ -842,19 +1755,23 @@ export class WhatsAppManager extends EventEmitter {
           ? RECEIPT_STATUSES[numericStatus]
           : undefined;
       if (!status) continue;
+      const eventTimestamp = receiptEpochToIso(
+        update?.update?.messageTimestamp,
+      );
 
       try {
         const message = await whatsappRepository.updateMessageStatus(
           runtime.account.id,
           messageId,
           status,
+          eventTimestamp,
         );
         if (!message) continue;
         this.emit("whatsapp:message:updated", {
           accountId: runtime.account.id,
           userId: runtime.account.userId,
           message,
-          status,
+          status: message.status,
         });
       } catch (error) {
         console.error(

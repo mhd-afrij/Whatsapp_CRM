@@ -6,7 +6,6 @@ import { apiRateLimiter } from "../../middleware/rate-limit";
 const auditRouter = Router();
 auditRouter.use(apiRateLimiter);
 
-// GET /api/v1/audit-logs - list audit logs
 auditRouter.get(
   "/",
   requireAuth,
@@ -19,18 +18,26 @@ auditRouter.get(
       dateFrom,
       dateTo,
       cursor,
+      limit,
+      offset,
     } = request.query;
 
     try {
-      const logs = await auditService.listLogs({
+      const result = await auditService.listLogs({
         user: user as string,
         action: action as string,
         entity: entity as string,
         dateFrom: dateFrom as string,
         dateTo: dateTo as string,
         cursor: cursor as string,
+        ...(limit !== undefined ? { limit: Number(limit) } : {}),
+        ...(offset !== undefined ? { offset: Number(offset) } : {}),
       });
-      response.json({ data: logs });
+      response.json({
+        items: result.items,
+        data: result.items,
+        total: result.total,
+      });
     } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to fetch audit logs" },
@@ -39,7 +46,6 @@ auditRouter.get(
   }
 );
 
-// GET /api/v1/audit-logs/export.csv - export audit logs as CSV
 auditRouter.get(
   "/export.csv",
   requireAuth,

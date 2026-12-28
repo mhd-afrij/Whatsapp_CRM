@@ -57,6 +57,7 @@ export interface UserRepository {
   findByEmail(email: string): Promise<UserRecord | null>;
   list(): Promise<UserRecord[]>;
   create(input: {
+    id?: string;
     email: string;
     name: string;
     passwordHash: string | null;
@@ -93,11 +94,13 @@ export interface RoleRepository {
     id: string,
     patch: { name?: string; permissions?: string[] },
   ): Promise<RoleRecord | null>;
+  delete(id: string): Promise<void>;
 }
 
 export interface RefreshTokenRepository {
   create(record: RefreshTokenRecord): Promise<void>;
   findByHash(tokenHash: string): Promise<RefreshTokenRecord | null>;
+  listActiveForUser(userId: string, now: Date): Promise<RefreshTokenRecord[]>;
   // Atomic: succeeds only for the first caller rotating this token.
   claimRotation(id: string, newId: string, now: Date): Promise<boolean>;
   isFamilyActive(familyId: string, now: Date): Promise<boolean>;
@@ -108,9 +111,12 @@ export interface RefreshTokenRepository {
 
 export interface InvitationRepository {
   create(record: InvitationRecord): Promise<void>;
+  findById(id: string): Promise<InvitationRecord | null>;
   findByHash(tokenHash: string): Promise<InvitationRecord | null>;
   findPendingByEmail(email: string): Promise<InvitationRecord | null>;
+  listPending(now: Date): Promise<InvitationRecord[]>;
   markAccepted(id: string, now: Date): Promise<boolean>;
+  revoke(id: string): Promise<boolean>;
 }
 
 export interface PasswordResetRepository {

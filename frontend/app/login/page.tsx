@@ -4,12 +4,11 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import {
   ArrowRight,
-  CheckCircle2,
   Eye,
   EyeOff,
   Lock,
   Mail,
-  Shield,
+  MessageSquare,
   ShieldCheck,
   Users,
 } from "lucide-react";
@@ -18,8 +17,8 @@ import { apiRequest, setStoredToken } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("alex@synthetix.io");
-  const [password, setPassword] = useState("password123");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberDevice, setRememberDevice] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -34,13 +33,10 @@ export default function LoginPage() {
         user: AuthUser;
         token?: string;
         accessToken?: string;
-      }>(
-        "/api/v1/auth/login",
-        {
-          method: "POST",
-          body: JSON.stringify({ email, password, rememberDevice }),
-        },
-      );
+      }>("/api/v1/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email, password, rememberDevice }),
+      });
       setStoredToken(data.token ?? data.accessToken ?? null);
       router.push("/");
     } catch (err) {
@@ -53,90 +49,80 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2 bg-surface">
-      {/* Left Enterprise Security Panel */}
-      <div className="relative flex flex-col justify-between p-8 sm:p-12 lg:p-16 bg-[#0B111A] border-e border-white/[0.08]">
-        {/* Top Brand */}
-        <div className="flex items-center space-x-3">
-          <div className="w-9 h-9 rounded-lg bg-primary flex items-center justify-center text-white shadow-sm">
-            <Shield className="w-5 h-5" />
+    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-[#0A0F14] text-[#EAF0F6]">
+      {/* Left Brand & Architecture Column */}
+      <div className="lg:col-span-7 flex flex-col justify-between p-8 sm:p-12 lg:p-16 bg-[#0A0F14] border-b lg:border-b-0 lg:border-e border-white/[0.06]">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-[#1FD19A] text-[#04241A] flex items-center justify-center">
+            <MessageSquare className="w-5 h-5" />
           </div>
-          <span className="text-[18px] font-bold text-on-surface tracking-tight">
-            Synthetix Enterprise
+          <span className="text-[16px] font-semibold tracking-tight text-[#EAF0F6]">
+            WhatsApp CRM
           </span>
         </div>
 
-        {/* Center Hero Copy & Feature Cards */}
-        <div className="my-12 max-w-md space-y-6">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary/10 text-primary text-[12px] font-semibold">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            Enterprise Grade Security
-          </span>
-
-          <div className="space-y-3">
-            <h1 className="text-[30px] leading-[38px] font-bold text-on-surface tracking-tight">
-              Multi-Agent Security &amp; Baileys Session Reliability
+        <div className="my-12 max-w-lg space-y-8">
+          <div className="space-y-4">
+            <h1 className="text-[34px] sm:text-[40px] leading-[1.15] font-bold tracking-tight text-[#EAF0F6]">
+              One inbox for every business WhatsApp line.
             </h1>
-            <p className="text-[14px] leading-6 text-secondary-text">
-              Manage your high-volume customer operations with end-to-end
-              encryption, role-based access control, and resilient multi-device
-              session handling built for scaling support teams.
+            <p className="text-[15px] leading-relaxed text-[#93A1B0]">
+              Connect multiple numbers, route customer threads across your team,
+              and keep private internal notes separate from WhatsApp replies.
             </p>
           </div>
 
-          <div className="space-y-3 pt-2">
-            <div className="bg-surface border border-border rounded-xl p-4 flex items-start space-x-3.5 shadow-sm">
-              <div className="w-9 h-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                <Lock className="w-4 h-4" />
-              </div>
+          <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+            <div className="py-4 flex items-start gap-3.5">
+              <ShieldCheck className="w-5 h-5 text-[#1FD19A] shrink-0 mt-0.5" />
               <div>
-                <h2 className="text-[14px] font-semibold text-on-surface">
-                  Encrypted State Management
+                <h2 className="text-[14px] font-semibold text-[#EAF0F6]">
+                  Encrypted multi-device sessions
                 </h2>
-                <p className="text-[12px] leading-5 text-secondary-text mt-0.5">
-                  Baileys protocol integration ensures persistent, secure session
-                  synchronization without downtime.
+                <p className="text-[13px] text-[#93A1B0] mt-0.5">
+                  Persistent Baileys credentials with automatic reconnection and
+                  real-time delivery tracking.
                 </p>
               </div>
             </div>
-
-            <div className="bg-surface border border-border rounded-xl p-4 flex items-start space-x-3.5 shadow-sm">
-              <div className="w-9 h-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                <Users className="w-4 h-4" />
-              </div>
+            <div className="py-4 flex items-start gap-3.5">
+              <Users className="w-5 h-5 text-[#1FD19A] shrink-0 mt-0.5" />
               <div>
-                <h2 className="text-[14px] font-semibold text-on-surface">
-                  Granular Agent Permissions
+                <h2 className="text-[14px] font-semibold text-[#EAF0F6]">
+                  Role-based team access
                 </h2>
-                <p className="text-[12px] leading-5 text-secondary-text mt-0.5">
-                  Control department access, chat routing rules, and audit logs
-                  with enterprise precision.
+                <p className="text-[13px] text-[#93A1B0] mt-0.5">
+                  Organization-isolated conversations, assignment controls, and
+                  complete audit trails.
                 </p>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Footer */}
-        <p className="text-[12px] text-secondary-text">
-          © 2026 Synthetix Enterprise. All rights reserved.
+        <p className="text-[12px] text-[#93A1B0]">
+          Admin-managed workspace · Access is provisioned by your team
+          administrator.
         </p>
       </div>
 
-      {/* Right Sign In Form Panel */}
-      <div className="flex flex-col justify-center items-center p-8 sm:p-12 lg:p-16 bg-surface">
-        <div className="w-full max-w-md space-y-6">
+      {/* Right Sign-In Column */}
+      <div className="lg:col-span-5 flex flex-col justify-center items-center p-8 sm:p-12 lg:p-14 bg-[#111820]">
+        <div className="w-full max-w-sm space-y-7">
           <div className="space-y-1.5">
-            <h2 className="text-[24px] leading-8 font-bold text-on-surface">
-              Welcome back to WhatsApp CRM
+            <h2 className="text-[24px] leading-8 font-bold text-[#EAF0F6] tracking-tight">
+              Sign in
             </h2>
-            <p className="text-[14px] text-secondary-text">
-              Sign in to your team workspace
+            <p className="text-[14px] text-[#93A1B0]">
+              Enter your workspace credentials to continue.
             </p>
           </div>
 
           {error && (
-            <div className="p-3 rounded-lg bg-error-container text-on-error-container text-[13px] font-medium">
+            <div
+              role="alert"
+              className="px-3.5 py-2.5 rounded-xl bg-[#FF8A8F]/10 border border-[#FF8A8F]/30 text-[#FF8A8F] text-[13px] font-medium"
+            >
               {error}
             </div>
           )}
@@ -145,59 +131,53 @@ export default function LoginPage() {
             <div className="space-y-1.5">
               <label
                 htmlFor="email"
-                className="block text-[12px] font-medium text-on-surface"
+                className="block text-[12px] font-medium text-[#EAF0F6]"
               >
                 Work Email
               </label>
               <div className="relative">
-                <span className="absolute inset-y-0 start-0 flex items-center ps-3 text-secondary-text pointer-events-none">
+                <span className="absolute inset-y-0 start-0 flex items-center ps-3.5 text-[#93A1B0] pointer-events-none">
                   <Mail className="w-4 h-4" />
                 </span>
                 <input
                   id="email"
                   type="email"
                   required
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@company.com"
-                  className="w-full ps-10 pe-4 py-2.5 bg-surface border border-border rounded-lg text-[14px] text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                  className="w-full min-h-[44px] ps-10 pe-4 py-2.5 bg-[#0A0F14] border border-white/[0.08] rounded-xl text-[14px] text-[#EAF0F6] placeholder:text-[#93A1B0]/60 focus:outline-none focus:border-[#1FD19A] transition"
                 />
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label
-                  htmlFor="password"
-                  className="block text-[12px] font-medium text-on-surface"
-                >
-                  Password
-                </label>
-                <button
-                  type="button"
-                  className="text-[12px] font-medium text-primary hover:underline"
-                >
-                  Forgot password?
-                </button>
-              </div>
+              <label
+                htmlFor="password"
+                className="block text-[12px] font-medium text-[#EAF0F6]"
+              >
+                Password
+              </label>
               <div className="relative">
-                <span className="absolute inset-y-0 start-0 flex items-center ps-3 text-secondary-text pointer-events-none">
+                <span className="absolute inset-y-0 start-0 flex items-center ps-3.5 text-[#93A1B0] pointer-events-none">
                   <Lock className="w-4 h-4" />
                 </span>
                 <input
                   id="password"
                   type={showPassword ? "text" : "password"}
                   required
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••••••"
-                  className="w-full ps-10 pe-10 py-2.5 bg-surface border border-border rounded-lg text-[14px] text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                  placeholder="Enter your password"
+                  className="w-full min-h-[44px] ps-10 pe-11 py-2.5 bg-[#0A0F14] border border-white/[0.08] rounded-xl text-[14px] text-[#EAF0F6] placeholder:text-[#93A1B0]/60 focus:outline-none focus:border-[#1FD19A] transition"
                 />
                 <button
                   type="button"
                   aria-label={showPassword ? "Hide password" : "Show password"}
                   onClick={() => setShowPassword((v) => !v)}
-                  className="absolute inset-y-0 end-0 flex items-center pe-3 text-secondary-text hover:text-on-surface"
+                  className="absolute inset-y-0 end-0 flex items-center pe-3.5 text-[#93A1B0] hover:text-[#EAF0F6] cursor-pointer"
                 >
                   {showPassword ? (
                     <EyeOff className="w-4 h-4" />
@@ -208,12 +188,12 @@ export default function LoginPage() {
               </div>
             </div>
 
-            <label className="flex items-center space-x-2 text-[13px] text-secondary-text cursor-pointer">
+            <label className="flex items-center gap-2.5 text-[13px] text-[#93A1B0] cursor-pointer select-none pt-1">
               <input
                 type="checkbox"
                 checked={rememberDevice}
                 onChange={(e) => setRememberDevice(e.target.checked)}
-                className="rounded border-border text-primary focus:ring-primary"
+                className="w-4 h-4 rounded bg-[#0A0F14] border-white/[0.15] accent-[#1FD19A]"
               />
               <span>Remember this device for 30 days</span>
             </label>
@@ -221,21 +201,15 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full bg-primary hover:bg-primary-hover disabled:opacity-60 text-white font-medium text-[14px] py-2.5 px-4 rounded-lg flex items-center justify-center gap-2 transition shadow-sm"
+              className="w-full min-h-[44px] bg-[#1FD19A] hover:bg-[#19b887] disabled:opacity-60 text-[#04241A] font-semibold text-[14px] py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 transition cursor-pointer mt-2"
             >
               <span>{loading ? "Signing in..." : "Sign In"}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
 
-          <div className="pt-4 border-t border-border flex items-center justify-center gap-2 text-[12px] text-secondary-text">
-            <CheckCircle2 className="w-4 h-4 text-primary" />
-            <span>Secured with 256-bit TLS Enterprise Encryption</span>
-          </div>
-
-          <p className="text-center text-[12px] text-secondary-text">
-            Demo workspace: <code className="text-on-surface">alex@synthetix.io</code>{" "}
-            / <code className="text-on-surface">password123</code>
+          <p className="pt-4 border-t border-white/[0.06] text-[12px] text-[#93A1B0] text-center">
+            Need a password reset? Contact your workspace administrator.
           </p>
         </div>
       </div>

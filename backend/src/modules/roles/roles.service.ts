@@ -3,12 +3,25 @@ import type { RoleRecord } from "../../data/types";
 import { AppError } from "../auth/errors";
 import { isPermission } from "../auth/permissions";
 
-function slugify(name: string): string {
-  return name
+export const MAX_ROLE_NAME_LENGTH = 80;
+
+export function slugify(name: string): string {
+  if (name.length > 256) {
+    throw new AppError(
+      400,
+      "invalid_role_name",
+      `Role name must not exceed ${MAX_ROLE_NAME_LENGTH} characters`,
+    );
+  }
+  const raw = name
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
+    .replace(/[^a-z0-9]+/g, "_");
+  let start = 0;
+  let end = raw.length;
+  while (start < end && raw[start] === "_") start++;
+  while (end > start && raw[end - 1] === "_") end--;
+  return raw.slice(start, end);
 }
 
 function validatePermissions(permissions: string[]): void {
@@ -44,7 +57,16 @@ export async function createRole(
   validatePermissions(input.permissions);
   assertCanGrant(actorPermissions, input.permissions);
 
-  const slug = slugify(input.name);
+  const trimmedName = input.name.trim();
+  if (!trimmedName || trimmedName.length > MAX_ROLE_NAME_LENGTH) {
+    throw new AppError(
+      400,
+      "invalid_role_name",
+      `Role name must be between 1 and ${MAX_ROLE_NAME_LENGTH} characters`,
+    );
+  }
+
+  const slug = slugify(trimmedName);
   if (!slug) {
     throw new AppError(400, "invalid_role_name", "Role name is invalid");
   }
@@ -61,6 +83,56 @@ export async function createRole(
   });
 }
 
+export function computeRoleDiff(
+  previousPermissions: string[],
+  nextPermissions: string[],
+): { added: string[]; removed: string[] } {
+  const prevSet = new Set(previousPermissions);
+  const nextSet = new Set(nextPermissions);
+  return {
+    added: nextPermissions.filter((p) => !prevSet.has(p)),
+    removed: previousPermissions.filter((p) => !nextSet.has(p)),
+  };
+}
+
+export async function duplicateRole(
+  actorPermissions: string[],
+  sourceRoleId: string,
+  name?: string,
+  now = new Date(),
+): Promise<RoleRecord> {
+  const source = await repositories.roles.findById(sourceRoleId);
+  if (!source) {
+    throw new AppError(404, "role_not_found", "Role not found");
+  }
+  const nextName = (name?.trim() || `${source.name} Copy`).slice(0, 80);
+  return createRole(
+    actorPermissions,
+    { name: nextName, permissions: source.permissions },
+    now,
+  );
+}
+
+export async function deleteRole(roleId: string): Promise<void> {
+  const role = await repositories.roles.findById(roleId);
+  if (!role) {
+    throw new AppError(404, "role_not_found", "Role not found");
+  }
+  if (role.isSystem) {
+    throw new AppError(403, "system_role_immutable", "System roles cannot be deleted");
+  }
+  const users = await repositories.users.list();
+  const assignedCount = users.filter((u) => u.roleId === roleId).length;
+  if (assignedCount > 0) {
+    throw new AppError(
+      409,
+      "role_in_use",
+      `Cannot delete role while ${assignedCount} member(s) are assigned to it`,
+    );
+  }
+  await repositories.roles.delete(roleId);
+}
+
 export async function updateRole(
   actorPermissions: string[],
   roleId: string,
@@ -72,6 +144,17 @@ export async function updateRole(
   }
   if (role.isSystem) {
     throw new AppError(403, "system_role_immutable", "System roles cannot be edited");
+  }
+
+  if (patch.name !== undefined) {
+    const trimmedName = patch.name.trim();
+    if (!trimmedName || trimmedName.length > MAX_ROLE_NAME_LENGTH) {
+      throw new AppError(
+        400,
+        "invalid_role_name",
+        `Role name must be between 1 and ${MAX_ROLE_NAME_LENGTH} characters`,
+      );
+    }
   }
 
   if (patch.permissions) {

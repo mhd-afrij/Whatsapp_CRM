@@ -1,4 +1,4 @@
-import { WhatsAppRepository } from "./whatsapp.repository";
+import { DEFAULT_ORGANIZATION_ID, WhatsAppRepository } from "./whatsapp.repository";
 import type {
   WhatsAppAccountRecord,
   WhatsAppMessageRecord,
@@ -138,5 +138,49 @@ describe("WhatsAppRepository (memory)", () => {
     expect(
       await repo.insertMessage(message("d1", "keepme", "2026-01-01T00:00:02Z")),
     ).toBe(true);
+  });
+
+  it("assigns default organizationId and throws when Supabase persistence fails", async () => {
+    const repo = new WhatsAppRepository();
+    const created = await repo.createAccount(account("org-check"));
+    expect(created.organizationId).toBe(DEFAULT_ORGANIZATION_ID);
+
+    const upsertMock = jest.fn().mockResolvedValue({
+      error: { message: "not-null violation" },
+    });
+    jest
+      .spyOn(repo as unknown as { db: () => unknown }, "db")
+      .mockReturnValue({
+        from: () => ({ upsert: upsertMock }),
+      });
+
+    await expect(repo.createAccount(account("fail-db"))).rejects.toThrow(
+      "Failed to persist WhatsApp account",
+    );
+    expect(upsertMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "fail-db",
+        organization_id: DEFAULT_ORGANIZATION_ID,
+      }),
+    );
+  });
+
+  it("unifies @lid and phone JIDs into a single chat without duplicates", async () => {
+    const repo = new WhatsAppRepository();
+    await repo.createAccount(account("dedupe-acc"));
+
+    const lidChat = await repo.touchChat("dedupe-acc", "200179969994877@lid", {
+      resolvedPhone: "94765655026",
+      lidJid: "200179969994877@lid",
+      chatName: "Mr Blvck",
+      unreadDelta: 1,
+    });
+    const phoneChat = await repo.touchChat("dedupe-acc", "94765655026@s.whatsapp.net", {
+      lastMessageId: "out-1",
+      lastMessageAt: "2026-01-01T00:00:10Z",
+    });
+
+    expect(phoneChat.id).toBe(lidChat.id);
+    expect((await repo.listChats("dedupe-acc", OWNER)).length).toBe(1);
   });
 });
