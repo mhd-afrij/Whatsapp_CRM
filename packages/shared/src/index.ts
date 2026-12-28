@@ -69,3 +69,20 @@ export type {
   TeamSummary,
   WhatsAppAccessGrant,
 } from "./team";
+
+export type {
+  DashboardActivityItem,
+  DashboardFollowUpItem,
+  DashboardKpis,
+  DashboardLeadSourceMetric,
+  DashboardMessageTypeMetric,
+  DashboardMessagingFunnel,
+  DashboardOverviewResponse,
+  DashboardPipelineStageMetric,
+  DashboardRangePreset,
+  DashboardRecentConversation,
+  DashboardScope,
+  DashboardTeamMemberMetric,
+  DashboardVolumePoint,
+  DashboardWhatsAppAccount,
+} from "./types/dashboard";

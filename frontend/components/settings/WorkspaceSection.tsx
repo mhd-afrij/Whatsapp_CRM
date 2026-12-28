@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PhoneNumberInput } from "@/components/ui/PhoneNumberInput";
 import {
   WEEKDAYS,
   hasOverlappingIntervals,
@@ -422,14 +423,13 @@ export function WorkspaceSection({
               <label htmlFor="ws-phone" className="block text-xs font-medium text-[#8996A8] mb-1.5">
                 Contact Phone (E.164)
               </label>
-              <input
+              <PhoneNumberInput
                 id="ws-phone"
-                placeholder="+94771234567"
-                className={inputCls}
                 value={draft.contactPhone}
-                onChange={(e) => updateDraft((p) => ({ ...p, contactPhone: e.target.value }))}
+                onChange={(val) => updateDraft((p) => ({ ...p, contactPhone: val }))}
+                error={fieldError?.field === "contactPhone" ? fieldError.message : undefined}
+                aria-label="Contact Phone (E.164)"
               />
-              <FieldError message={fieldError?.field === "contactPhone" ? fieldError.message : undefined} />
             </div>
           </div>
         </div>

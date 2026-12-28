@@ -17,6 +17,7 @@ jest.mock("next/navigation", () => ({
 
 jest.mock("@/lib/api", () => ({
   apiRequest: jest.fn(() => new Promise(() => {})),
+  getStoredToken: jest.fn(() => null),
   setStoredToken: jest.fn(),
 }));
 

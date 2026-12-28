@@ -835,18 +835,59 @@ export function useInboxStore(options?: {
             : (uploadRes.data.mediaType ?? inferredType);
         }
 
-        const sendRes = await apiRequest<{ data: RawMessage }>(
-          `/api/whatsapp/chats/${target.id}/messages`,
-          {
-            method: "POST",
-            body: JSON.stringify({
-              text: trimmed,
-              ...(mediaId
-                ? { mediaId, mediaUrl, messageType: mediaType }
-                : {}),
-            }),
-          },
-        );
+        let targetChatId = target.id;
+        if (targetChatId.startsWith("conv-")) {
+          const toDigits = normalizePhoneForMatch(
+            target.remoteJid || target.contact.phone,
+          );
+          if (target.accountId && toDigits) {
+            try {
+              const chatsRes = await apiRequest<{ data: RawChat[] }>(
+                `/api/whatsapp/accounts/${target.accountId}/chats`,
+              );
+              const matched = (chatsRes.data ?? []).find(
+                (ch) => normalizePhoneForMatch(ch.remoteJid) === toDigits,
+              );
+              if (matched) {
+                targetChatId = matched.id;
+                setConversations((prev) =>
+                  prev.map((c) =>
+                    c.id === target.id ? { ...c, id: matched.id } : c,
+                  ),
+                );
+              }
+            } catch {
+              // Fall back to account-level send below
+            }
+          }
+        }
+
+        const sendRes =
+          targetChatId.startsWith("conv-") && !mediaId
+            ? await apiRequest<{ data: RawMessage }>(
+                `/api/whatsapp/accounts/${target.accountId}/messages`,
+                {
+                  method: "POST",
+                  body: JSON.stringify({
+                    to: normalizePhoneForMatch(
+                      target.contact.phone || target.remoteJid,
+                    ),
+                    text: trimmed,
+                  }),
+                },
+              )
+            : await apiRequest<{ data: RawMessage }>(
+                `/api/whatsapp/chats/${targetChatId}/messages`,
+                {
+                  method: "POST",
+                  body: JSON.stringify({
+                    text: trimmed,
+                    ...(mediaId
+                      ? { mediaId, mediaUrl, messageType: mediaType }
+                      : {}),
+                  }),
+                },
+              );
 
         const saved = sendRes.data;
         setConversations((prev) =>
@@ -1758,18 +1799,33 @@ export function useInboxStore(options?: {
 
       setConversations((prev) => [newConv, ...prev]);
 
+      let resolvedId = newId;
       if (isLiveMode && accounts[0]) {
         try {
           await apiRequest(`/api/whatsapp/accounts/${accountId}/messages`, {
             method: "POST",
             body: JSON.stringify({ to: normalizedInput, text: body }),
           });
+          const chatsRes = await apiRequest<{ data: RawChat[] }>(
+            `/api/whatsapp/accounts/${accountId}/chats`,
+          );
+          const matched = (chatsRes.data ?? []).find(
+            (ch) => normalizePhoneForMatch(ch.remoteJid) === normalizedInput,
+          );
+          if (matched) {
+            resolvedId = matched.id;
+            setConversations((prev) =>
+              prev.map((c) =>
+                c.id === newId ? { ...c, id: matched.id } : c,
+              ),
+            );
+          }
         } catch {
           // Keep optimistic thread if offline; user can retry.
         }
       }
 
-      return { ok: true, conversationId: newId, duplicate: false };
+      return { ok: true, conversationId: resolvedId, duplicate: false };
     },
     [accounts, conversations, currentUser, isLiveMode, selectedAccountId],
   );

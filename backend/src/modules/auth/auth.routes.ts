@@ -5,7 +5,11 @@ import { env } from "../../config/env";
 import { repositories } from "../../data";
 import { crmRepository } from "../../db/crm.repository";
 import { CSRF_COOKIE_NAME, generateCsrfToken } from "../../middleware/csrf";
-import { inviteRateLimiter, loginRateLimiter } from "../../middleware/rate-limit";
+import {
+  inviteRateLimiter,
+  loginRateLimiter,
+  passwordResetRateLimiter,
+} from "../../middleware/rate-limit";
 import {
   acceptInvitation,
   authenticateUser,
@@ -65,6 +69,7 @@ function baseCookieOptions() {
 }
 
 function setSessionCookies(
+  request: Request,
   response: Response,
   session: SessionResult,
   rememberDevice?: boolean,
@@ -73,7 +78,6 @@ function setSessionCookies(
   const sessionMaxAgeMs = rememberDevice
     ? 1000 * 60 * 60 * 24 * 30
     : 1000 * 60 * 60 * 24 * 7;
-  const csrfToken = generateCsrfToken();
 
   response.cookie("crm_session", session.accessToken, {
     ...base,
@@ -88,13 +92,16 @@ function setSessionCookies(
     maxAge: sessionMaxAgeMs,
   });
 
-  response.cookie(CSRF_COOKIE_NAME, csrfToken, {
-    ...base,
-    httpOnly: false,
-    maxAge: sessionMaxAgeMs,
-  });
+  const reqWithCookies = request as Request & {
+    cookies?: Record<string, string>;
+  };
+  reqWithCookies.cookies = {
+    ...(reqWithCookies.cookies ?? {}),
+    crm_session: session.accessToken,
+    crm_refresh: session.refreshToken,
+  };
 
-  return csrfToken;
+  return generateCsrfToken(request, response);
 }
 
 function clearSessionCookies(response: Response): void {
@@ -137,12 +144,8 @@ function extractRefreshToken(request: Request): string | null {
   return null;
 }
 
-authRouter.get("/csrf", (_request: Request, response: Response) => {
-  const csrfToken = generateCsrfToken();
-  response.cookie(CSRF_COOKIE_NAME, csrfToken, {
-    ...baseCookieOptions(),
-    httpOnly: false,
-  });
+authRouter.get("/csrf", (request: Request, response: Response) => {
+  const csrfToken = generateCsrfToken(request, response);
   response.status(200).json({ csrfToken });
 });
 
@@ -184,6 +187,7 @@ authRouter.post("/login", loginRateLimiter, async (request: Request, response: R
   }
 
   const csrfToken = setSessionCookies(
+    request,
     response,
     session,
     parsed.data.rememberDevice,
@@ -253,7 +257,7 @@ authRouter.post("/refresh", async (request: Request, response: Response) => {
   }
 
   const session = await refresh(token);
-  const csrfToken = setSessionCookies(response, session, true);
+  const csrfToken = setSessionCookies(request, response, session, true);
   const user = toAuthUser(session.user);
 
   response.status(200).json({
@@ -268,6 +272,7 @@ authRouter.post("/refresh", async (request: Request, response: Response) => {
 
 authRouter.post(
   "/forgot-password",
+  passwordResetRateLimiter,
   async (request: Request, response: Response) => {
     const email = (request.body as { email?: unknown } | undefined)?.email;
     if (typeof email !== "string" || !email.trim()) {
@@ -284,6 +289,7 @@ authRouter.post(
 
 authRouter.post(
   "/reset-password",
+  passwordResetRateLimiter,
   async (request: Request, response: Response) => {
     const { token, newPassword } = (request.body || {}) as {
       token?: unknown;
@@ -304,6 +310,7 @@ authRouter.post(
 
 authRouter.post(
   "/accept-invite",
+  passwordResetRateLimiter,
   async (request: Request, response: Response) => {
     const { name, password, inviteToken } = (request.body || {}) as {
       name?: unknown;
@@ -322,7 +329,7 @@ authRouter.post(
       return;
     }
     const session = await acceptInvitation(inviteToken, name.trim(), password);
-    const csrfToken = setSessionCookies(response, session, false);
+    const csrfToken = setSessionCookies(request, response, session, false);
     response.status(200).json({
       message: "Account created successfully.",
       user: toAuthUser(session.user),
