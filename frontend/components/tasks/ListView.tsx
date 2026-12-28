@@ -304,7 +304,7 @@ export function ListView({
                           )}
                         </td>
 
-                        <td className="px-3 py-2.5 text-[#EAF0F6] tabular-nums">
+                        <td className="whitespace-nowrap px-3 py-2.5 text-[#EAF0F6] tabular-nums">
                           {task.dueDate ? (
                             <span>
                               {formatDayHeading(task.dueDate)}
@@ -320,7 +320,7 @@ export function ListView({
                         <td className="px-3 py-2.5">
                           <span
                             className={cn(
-                              "inline-flex rounded-[6px] border px-2 py-0.5 text-[11px] font-medium",
+                              "inline-flex whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium",
                               task.priority === "High"
                                 ? "border-[#FF8A8F]/45 bg-[#FF8A8F]/10 text-[#FF8A8F]"
                                 : task.priority === "Medium"
@@ -365,7 +365,7 @@ export function ListView({
                         <td className="px-3 py-2.5">
                           <span
                             className={cn(
-                              "inline-flex rounded-[6px] border px-2 py-0.5 text-[11px] font-medium",
+                              "inline-flex whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium",
                               statusText === "Done"
                                 ? "border-[#1FD19A]/40 bg-[#1FD19A]/10 text-[#1FD19A]"
                                 : statusText === "Overdue"

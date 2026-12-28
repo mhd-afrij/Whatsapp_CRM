@@ -304,13 +304,27 @@ export class WhatsAppManager extends EventEmitter {
     name: string,
     isDefault = false,
   ): Promise<WhatsAppAccountRecord> {
-    if (isDefault) {
-      const existing = await whatsappRepository.listAccounts(userId);
-      for (const account of existing) {
-        await whatsappRepository.updateAccount(account.id, userId, {
-          isDefault: false,
-        });
+    const isAdmin = await whatsappRepository.isAdminUser(userId);
+    let effectiveDefault = isDefault;
+    if (isAdmin && !effectiveDefault) {
+      const all = await whatsappRepository.listAllAccounts();
+      const hasSharedDefault = all.some((a) => a.isDefault);
+      if (!hasSharedDefault) {
+        effectiveDefault = true;
       }
+    }
+
+    if (effectiveDefault) {
+      const existing = await whatsappRepository.listAccounts(userId);
+      await Promise.all(
+        existing
+          .filter((account) => account.isDefault)
+          .map((account) =>
+            whatsappRepository.updateAccount(account.id, userId, {
+              isDefault: false,
+            }),
+          ),
+      );
     }
 
     const now = new Date().toISOString();
@@ -320,7 +334,7 @@ export class WhatsAppManager extends EventEmitter {
       name,
       phoneNumber: null,
       status: "DISCONNECTED",
-      isDefault,
+      isDefault: effectiveDefault,
       lastConnectedAt: null,
       createdAt: now,
       updatedAt: now,
@@ -350,6 +364,19 @@ export class WhatsAppManager extends EventEmitter {
     userId: string,
     updates: { name?: string; isDefault?: boolean },
   ): Promise<WhatsAppAccountRecord | null> {
+    if (updates.isDefault === true) {
+      const existingList = await whatsappRepository.listAccounts(userId);
+      await Promise.all(
+        existingList
+          .filter((acc) => acc.id !== accountId && acc.isDefault)
+          .map((acc) =>
+            whatsappRepository.updateAccount(acc.id, userId, {
+              isDefault: false,
+            }),
+          ),
+      );
+    }
+
     const updated = await whatsappRepository.updateAccount(
       accountId,
       userId,
@@ -358,7 +385,7 @@ export class WhatsAppManager extends EventEmitter {
     if (!updated) return null;
 
     const runtime = this.runtimes.get(accountId);
-    if (runtime && runtime.account.userId === userId) {
+    if (runtime) {
       runtime.account.name = updated.name;
       runtime.account.isDefault = updated.isDefault;
       runtime.account.updatedAt = updated.updatedAt;
@@ -374,6 +401,8 @@ export class WhatsAppManager extends EventEmitter {
 
   async deleteAccount(accountId: string, userId: string): Promise<boolean> {
     return this.runExclusive(accountId, async () => {
+      const manageable = await whatsappRepository.canManageAccount(accountId, userId);
+      if (!manageable) return false;
       const runtime = await this.ensureRuntime(accountId, userId);
       if (runtime) await this.stopRuntime(runtime);
 
@@ -424,6 +453,8 @@ export class WhatsAppManager extends EventEmitter {
     userId: string,
   ): Promise<WhatsAppAccountRecord | null> {
     return this.runExclusive(accountId, async () => {
+      const manageable = await whatsappRepository.canManageAccount(accountId, userId);
+      if (!manageable) return null;
       const runtime = await this.ensureRuntime(accountId, userId);
       if (!runtime) return null;
       // A manual connect starts a fresh retry budget; the automatic
@@ -531,6 +562,8 @@ export class WhatsAppManager extends EventEmitter {
     userId: string,
   ): Promise<boolean> {
     return this.runExclusive(accountId, async () => {
+      const manageable = await whatsappRepository.canManageAccount(accountId, userId);
+      if (!manageable) return false;
       const runtime = await this.ensureRuntime(accountId, userId);
       if (!runtime) return false;
       await this.stopRuntime(runtime);
@@ -547,6 +580,8 @@ export class WhatsAppManager extends EventEmitter {
   /** Explicit unlink: disconnect and discard the saved session. */
   async unlinkAccount(accountId: string, userId: string): Promise<boolean> {
     return this.runExclusive(accountId, async () => {
+      const manageable = await whatsappRepository.canManageAccount(accountId, userId);
+      if (!manageable) return false;
       const runtime = await this.ensureRuntime(accountId, userId);
       if (!runtime) return false;
       await this.stopRuntime(runtime, { clearSession: true });
@@ -1086,7 +1121,8 @@ export class WhatsAppManager extends EventEmitter {
   ): Promise<AccountRuntime | null> {
     const existing = this.runtimes.get(accountId);
     if (existing) {
-      return existing.account.userId === userId ? existing : null;
+      const allowed = await this.getAccountForUser(accountId, userId);
+      return allowed ? existing : null;
     }
     const account = await whatsappRepository.findAccount(accountId, userId);
     if (!account) return null;

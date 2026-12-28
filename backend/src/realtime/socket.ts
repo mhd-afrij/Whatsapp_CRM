@@ -4,8 +4,10 @@ import { Server as SocketServer, type Socket } from "socket.io";
 
 import { env } from "../config/env";
 import { authenticateRawToken } from "../modules/auth/authenticate";
+import { DEFAULT_ORGANIZATION_ID } from "../modules/settings/settings.service";
 import {
   attachWhatsAppBridge,
+  orgRoom,
   userRoom,
 } from "./whatsapp-bridge";
 
@@ -53,6 +55,7 @@ export function createSocketServer(httpServer: HttpServer): SocketServer {
       return;
     }
     socket.join(userRoom(userId));
+    socket.join(orgRoom(DEFAULT_ORGANIZATION_ID));
   });
 
   ioInstance = io;
@@ -70,6 +73,14 @@ export function emitToUser(
   payload: unknown,
 ): void {
   ioInstance?.to(userRoom(userId)).emit(event, payload);
+}
+
+export function emitToOrg(
+  orgId: string,
+  event: string,
+  payload: unknown,
+): void {
+  ioInstance?.to(orgRoom(orgId)).emit(event, payload);
 }
 
 export function emitCrmEvent(event: string, payload: unknown): void {

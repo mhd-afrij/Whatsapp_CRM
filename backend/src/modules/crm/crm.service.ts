@@ -89,20 +89,13 @@ class CrmService {
     return data as unknown as Lead[];
   }
 
-  async updateLead(leadId: string, updates: Record<string, unknown>, userId: string, userRole: string) {
+  async updateLead(leadId: string, updates: Record<string, unknown>, _userId: string, _userRole: string) {
     const sb = this.db();
     if (!sb) {
       const leads = await crmRepository.listLeads();
       const existing = leads.find((l) => l.id === leadId);
       if (!existing) {
         throw new AppError(404, "lead_not_found", "Lead not found");
-      }
-      const isAgent =
-        !userRole.toLowerCase().includes("admin") &&
-        !userRole.toLowerCase().includes("owner") &&
-        !userRole.toLowerCase().includes("lead");
-      if (isAgent && existing.owner !== userId) {
-        throw new AppError(403, "forbidden", "You cannot update this lead");
       }
       if (typeof updates.stage === "string") {
         const updated = await crmRepository.updateLeadStage(leadId, {
@@ -120,17 +113,14 @@ class CrmService {
       .eq("id", leadId)
       .single();
 
-    if (leadError) throw new AppError(500, "db_error", leadError.message);
+    if (leadError) {
+      if (leadError.code === "PGRST116") {
+        throw new AppError(404, "lead_not_found", "Lead not found");
+      }
+      throw new AppError(500, "db_error", leadError.message);
+    }
     if (!lead) {
       throw new AppError(404, "lead_not_found", "Lead not found");
-    }
-
-    const isAgent =
-      !userRole.toLowerCase().includes("admin") &&
-      !userRole.toLowerCase().includes("owner") &&
-      !userRole.toLowerCase().includes("lead");
-    if (isAgent && lead.owner_id !== userId && lead.owner !== userId) {
-      throw new AppError(403, "forbidden", "You cannot update this lead");
     }
 
     const { data, error } = await sb

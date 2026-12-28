@@ -13,18 +13,23 @@ function SheetContent({
   className,
   children,
   title = "Navigation",
+  side = "left",
 }: {
   className?: string;
   children: React.ReactNode;
   title?: string;
+  side?: "left" | "right";
 }) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-[1px]" />
+      <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-zinc-950/65 backdrop-blur-[2px]" />
       <DialogPrimitive.Popup
         aria-label={title}
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col border-r border-zinc-200 bg-white outline-none dark:border-zinc-800 dark:bg-zinc-950",
+          "fixed inset-y-0 z-50 flex flex-col bg-white outline-none dark:border-zinc-800 dark:bg-zinc-950",
+          side === "right"
+            ? "right-0 w-full sm:w-[540px] border-l border-zinc-200"
+            : "left-0 w-[260px] border-r border-zinc-200",
           className,
         )}
       >

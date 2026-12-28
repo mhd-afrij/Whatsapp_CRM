@@ -196,4 +196,17 @@ describe("TasksPage interactions", () => {
       rangeBefore,
     );
   });
+
+  it("renders dynamic productivity statistics and empty day Add New Task action", () => {
+    render(<TasksPage />);
+
+    const stats = screen.getByRole("region", {
+      name: /Task productivity statistics/i,
+    });
+    expect(within(stats).getByText("Total tasks")).toBeInTheDocument();
+    expect(within(stats).getByText("Completed")).toBeInTheDocument();
+    expect(within(stats).getByText("Overdue")).toBeInTheDocument();
+    expect(within(stats).getByText("Upcoming")).toBeInTheDocument();
+    expect(within(stats).getByText(/Productivity pulse/i)).toBeInTheDocument();
+  });
 });

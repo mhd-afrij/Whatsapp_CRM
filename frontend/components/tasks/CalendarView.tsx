@@ -175,8 +175,8 @@ export function CalendarView({
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col rounded-[12px] border border-[#222D38] bg-[#111820]">
-      <div className="flex items-center justify-between border-b border-[#222D38] px-3.5 py-2.5">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[14px] border border-[#1C2733] bg-[#0D141B]">
+      <div className="flex items-center justify-between border-b border-[#1C2733] px-4 py-3">
         <div
           role="group"
           aria-label="Calendar mode"
@@ -205,12 +205,12 @@ export function CalendarView({
       </div>
 
       {mode === "month" ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="grid grid-cols-7 border-b border-[#222D38] bg-[#0E151C]">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="grid shrink-0 grid-cols-7 border-b border-[#1C2733] bg-[#0A1016]">
             {weekdayLabels.map((lbl) => (
               <div
                 key={lbl}
-                className="px-2 py-2 text-center text-[11px] font-medium text-[#93A1B0]"
+                className="px-2 py-2.5 text-center text-[10px] font-semibold uppercase tracking-[0.1em] text-[#6F7F90]"
               >
                 {lbl}
               </div>
@@ -220,7 +220,7 @@ export function CalendarView({
           <div
             role="grid"
             aria-label="Tasks month calendar"
-            className="grid flex-1 grid-cols-7 auto-rows-fr"
+            className="grid min-h-0 flex-1 grid-cols-7 auto-rows-[minmax(96px,1fr)] overflow-y-auto [scrollbar-color:#223040_transparent] [scrollbar-width:thin]"
           >
             {monthDays.map(({ dateKey, inMonth }) => {
               const dayTasks = tasksByDay.get(dateKey) ?? [];
@@ -229,6 +229,8 @@ export function CalendarView({
               const isToday = dateKey === todayKey;
               const isSelected = dateKey === selectedDate;
               const dayNum = parseLocalDateKey(dateKey).getDate();
+              const dow = parseLocalDateKey(dateKey).getDay();
+              const isWeekend = dow === 0 || dow === 6;
               const accessibleLabel = `${formatDayHeading(dateKey)}, ${dayTasks.length} ${dayTasks.length === 1 ? "task" : "tasks"}`;
 
               return (
@@ -251,8 +253,9 @@ export function CalendarView({
                   }}
                   onDrop={(e) => handleDropOnTarget(dateKey, undefined, e)}
                   className={cn(
-                    "flex min-h-[104px] flex-col gap-1 border-b border-r border-[#222D38] p-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1FD19A]",
-                    !inMonth && "bg-[#0A0F14]/60 text-[#93A1B0]/60",
+                    "flex min-h-[96px] min-w-0 flex-col gap-1 overflow-hidden border-b border-r border-[#1C2733] p-1.5 transition-colors hover:bg-white/[0.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1FD19A]",
+                    inMonth && isWeekend && "bg-white/[0.012]",
+                    !inMonth && "bg-[#080C11] text-[#93A1B0]/50",
                     isSelected && "bg-[#16202A]/60",
                     isToday && "ring-1 ring-inset ring-[#1FD19A]",
                     dropKey === dateKey && "bg-[#1FD19A]/10",

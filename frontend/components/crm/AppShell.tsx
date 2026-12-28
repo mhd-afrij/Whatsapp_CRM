@@ -7,7 +7,6 @@ import type { AuthUser } from "@whatsapp-crm/shared";
 import {
   ArrowLeftRight,
   BarChart3,
-  Bell,
   Calendar,
   ChevronDown,
   ChevronLeft,
@@ -30,6 +29,10 @@ import {
 import { apiRequest, setStoredToken } from "@/lib/api";
 import { closeWhatsAppSocket } from "@/lib/socket";
 import { cn } from "@/lib/utils";
+import {
+  NotificationsBell,
+  type AppNotification,
+} from "@/components/crm/NotificationsBell";
 
 interface NavItem {
   label: string;
@@ -64,6 +67,7 @@ interface AppShellProps {
   searchValue?: string;
   onSearchChange?: (value: string) => void;
   fullBleed?: boolean;
+  notifications?: AppNotification[];
 }
 
 export function AppShell({
@@ -72,6 +76,7 @@ export function AppShell({
   searchValue,
   onSearchChange,
   fullBleed = false,
+  notifications = [],
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
@@ -327,14 +332,7 @@ export function AppShell({
               <Plus className="w-4 h-4" />
               <span className="hidden sm:inline">Quick Create</span>
             </Link>
-            <button
-              type="button"
-              aria-label="Notifications"
-              className="relative p-2 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition"
-            >
-              <Bell className="w-5 h-5" />
-              <span className="absolute top-1.5 end-1.5 w-2 h-2 bg-error rounded-full" />
-            </button>
+            <NotificationsBell items={notifications} />
             <div className="h-6 w-px bg-border mx-1" />
             <div className="flex items-center space-x-3 p-1 rounded-lg">
               <div className="w-8 h-8 rounded-full bg-primary/15 text-primary font-bold text-xs flex items-center justify-center shrink-0">

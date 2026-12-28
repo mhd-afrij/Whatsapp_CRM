@@ -19,18 +19,26 @@ auditRouter.get(
       dateFrom,
       dateTo,
       cursor,
+      limit,
+      offset,
     } = request.query;
 
     try {
-      const logs = await auditService.listLogs({
+      const result = await auditService.listLogs({
         user: user as string,
         action: action as string,
         entity: entity as string,
         dateFrom: dateFrom as string,
         dateTo: dateTo as string,
         cursor: cursor as string,
+        ...(limit !== undefined ? { limit: Number(limit) } : {}),
+        ...(offset !== undefined ? { offset: Number(offset) } : {}),
       });
-      response.json({ items: logs, data: logs });
+      response.json({
+        items: result.items,
+        data: result.items,
+        total: result.total,
+      });
     } catch {
       response.status(500).json({
         error: { code: "internal_error", message: "Failed to fetch audit logs" },

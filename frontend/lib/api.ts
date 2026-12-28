@@ -142,10 +142,14 @@ export async function apiRequest<T>(
         redirectToLogin();
       }
       const retryBody = (await retryRes.json().catch(() => ({}))) as {
-        error?: string;
+        error?: string | { message?: string };
       };
+      const retryMsg =
+        typeof retryBody.error === "string"
+          ? retryBody.error
+          : retryBody.error?.message;
       throw new Error(
-        retryBody.error || `Request failed (${retryRes.status})`,
+        retryMsg || `Request failed (${retryRes.status})`,
       );
     }
 
@@ -155,8 +159,15 @@ export async function apiRequest<T>(
   }
 
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error || `Request failed (${res.status})`);
+    const body = (await res.json().catch(() => ({}))) as {
+      error?: string | { message?: string };
+    };
+    const msg =
+      typeof body.error === "string" ? body.error : body.error?.message;
+    throw Object.assign(
+      new Error(msg || `Request failed (${res.status})`),
+      { status: res.status },
+    );
   }
 
   return (await res.json()) as T;
