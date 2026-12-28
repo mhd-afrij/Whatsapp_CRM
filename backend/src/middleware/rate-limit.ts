@@ -1,4 +1,5 @@
-import type { NextFunction, Request, Response } from "express";
+import type { Request } from "express";
+import rateLimit, { ipKeyGenerator, MemoryStore } from "express-rate-limit";
 
 import { env } from "../config/env";
 
@@ -9,39 +10,41 @@ interface RateLimitOptions {
   enforceInTest?: boolean;
 }
 
-const buckets = new Map<string, number[]>();
+const stores: MemoryStore[] = [];
 
 export function resetRateLimits(): void {
-  buckets.clear();
+  for (const store of stores) {
+    store.resetAll();
+  }
 }
 
 export function createRateLimiter(options: RateLimitOptions) {
-  return (request: Request, response: Response, next: NextFunction): void => {
-    if (env.NODE_ENV === "test" && !options.enforceInTest && request.headers["x-test-ratelimit"] !== "1") {
-      next();
-      return;
-    }
+  const store = new MemoryStore();
+  stores.push(store);
 
-    const now = Date.now();
-    const ip = request.ip || request.socket.remoteAddress || "unknown";
-    const key = `${options.keyPrefix}:${ip}`;
-    const cutoff = now - options.windowMs;
-    const recent = (buckets.get(key) ?? []).filter((ts) => ts > cutoff);
-
-    if (recent.length >= options.max) {
+  return rateLimit({
+    windowMs: options.windowMs,
+    limit: options.max,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    store,
+    keyGenerator: (request: Request) => {
+      const ip = request.ip || request.socket.remoteAddress || "127.0.0.1";
+      return `${options.keyPrefix}:${ipKeyGenerator(ip)}`;
+    },
+    skip: (request: Request) =>
+      env.NODE_ENV === "test" &&
+      !options.enforceInTest &&
+      request.headers["x-test-ratelimit"] !== "1",
+    handler: (_request, response) => {
       response.status(429).json({
         error: {
           code: "rate_limited",
           message: "Too many requests. Please wait before trying again.",
         },
       });
-      return;
-    }
-
-    recent.push(now);
-    buckets.set(key, recent);
-    next();
-  };
+    },
+  });
 }
 
 export const apiRateLimiter = createRateLimiter({

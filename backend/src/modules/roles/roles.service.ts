@@ -4,11 +4,15 @@ import { AppError } from "../auth/errors";
 import { isPermission } from "../auth/permissions";
 
 function slugify(name: string): string {
-  return name
+  const raw = name
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
+    .replace(/[^a-z0-9]+/g, "_");
+  let start = 0;
+  let end = raw.length;
+  while (start < end && raw[start] === "_") start++;
+  while (end > start && raw[end - 1] === "_") end--;
+  return raw.slice(start, end);
 }
 
 function validatePermissions(permissions: string[]): void {

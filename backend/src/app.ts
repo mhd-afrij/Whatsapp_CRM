@@ -10,6 +10,7 @@ import { ZodError } from "zod";
 
 import { env } from "./config/env";
 import { csrfProtection } from "./middleware/csrf";
+import { apiRateLimiter } from "./middleware/rate-limit";
 import { AppError } from "./modules/auth/errors";
 import { authRouter } from "./modules/auth/auth.routes";
 import { auditRouter } from "./modules/audit/audit.routes";
@@ -76,6 +77,8 @@ export function createApp() {
 
   app.use("/health", livenessRouter);
   app.use("/api/v1/health", healthRouter);
+  app.use("/api/v1", apiRateLimiter);
+  app.use("/api/whatsapp", apiRateLimiter);
   app.use("/api/v1/auth", authRouter);
   app.use("/api/v1/audit-logs", auditRouter);
   app.use("/api/v1/settings", settingsRouter);
