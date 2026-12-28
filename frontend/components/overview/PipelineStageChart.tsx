@@ -56,32 +56,27 @@ export function PipelineStageChart({
           aria-label="Pipeline chart view"
           className="inline-flex rounded-xl border border-[#26364B] bg-[#0B1222] p-0.5 text-xs"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "stages"}
-            onClick={() => setTab("stages")}
-            className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
-              tab === "stages"
-                ? "bg-[#16243A] text-[#06D6B0]"
-                : "text-[#94A3B8] hover:text-[#F1F5F9]"
-            }`}
-          >
-            By Stage
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "sources"}
-            onClick={() => setTab("sources")}
-            className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
-              tab === "sources"
-                ? "bg-[#16243A] text-[#06D6B0]"
-                : "text-[#94A3B8] hover:text-[#F1F5F9]"
-            }`}
-          >
-            By Source
-          </button>
+          {(
+            [
+              { id: "stages", label: "By Stage" },
+              { id: "sources", label: "By Source" },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              onClick={() => setTab(item.id)}
+              className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
+                tab === item.id
+                  ? "bg-[#16243A] text-[#06D6B0]"
+                  : "text-[#94A3B8] hover:text-[#F1F5F9]"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
       </div>
 

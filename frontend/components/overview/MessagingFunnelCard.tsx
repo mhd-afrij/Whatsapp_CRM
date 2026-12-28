@@ -8,40 +8,7 @@ export function MessagingFunnelCard({
 }: {
   funnel: DashboardMessagingFunnel | null;
 }) {
-  if (!funnel) {
-    return (
-      <section className="rounded-2xl border border-[#26364B] bg-[#111C2D] p-5">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-[#F1F5F9]">
-              WhatsApp Messaging Funnel
-            </h2>
-            <p className="text-xs text-[#94A3B8]">
-              Outbound delivery progression and message type mix
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1 rounded-lg border border-[#26364B] bg-[#0B1222] px-2.5 py-1 text-[11px] font-medium text-[#94A3B8]">
-            <CheckCheck className="h-3.5 w-3.5" />
-            —
-          </span>
-        </div>
-        <div className="mt-4 space-y-3">
-          {["Sent", "Delivered", "Read"].map((label) => (
-            <div key={label} className="space-y-1">
-              <div className="flex items-center justify-between text-xs text-[#94A3B8]">
-                <span>{label}</span>
-                <span>—</span>
-              </div>
-              <div className="h-2 w-full rounded-full bg-[#0B1222]" />
-            </div>
-          ))}
-        </div>
-      </section>
-    );
-  }
-
-  const { sent, delivered, read, failed, pending } = funnel;
-
+  const sent = funnel?.sent ?? 0;
   const pct = (val: number) =>
     sent > 0 ? Math.min(100, Math.round((val / sent) * 100)) : 0;
 
@@ -54,14 +21,14 @@ export function MessagingFunnelCard({
     },
     {
       label: "Delivered",
-      count: delivered,
-      percent: pct(delivered),
+      count: funnel?.delivered ?? 0,
+      percent: pct(funnel?.delivered ?? 0),
       barColor: "bg-[#06D6B0]",
     },
     {
       label: "Read",
-      count: read,
-      percent: pct(read),
+      count: funnel?.read ?? 0,
+      percent: pct(funnel?.read ?? 0),
       barColor: "bg-[#8B5CF6]",
     },
   ];
@@ -79,9 +46,24 @@ export function MessagingFunnelCard({
         </div>
         <span className="inline-flex items-center gap-1 rounded-lg border border-[#26364B] bg-[#0B1222] px-2.5 py-1 text-[11px] font-medium text-[#06D6B0] tabular-nums">
           <CheckCheck className="h-3.5 w-3.5" />
-          {funnel ? `${funnel.deliveryRate}% delivered` : "—"}
+          {funnel ? `${funnel.deliveryRate}% delivered` : "Loading..."}
         </span>
       </div>
+
+      {!funnel ? (
+        <div className="mt-4 space-y-3">
+          {stages.map((st) => (
+            <div key={st.label} className="space-y-1">
+              <div className="flex items-center justify-between text-xs text-[#94A3B8]">
+                <span>{st.label}</span>
+                <span>—</span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-[#0B1222]" />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <>
 
       <div className="mt-4 space-y-3">
         {stages.map((st) => (
@@ -105,21 +87,21 @@ export function MessagingFunnelCard({
       <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-[#26364B] pt-3 text-[11px]">
         <span className="inline-flex items-center gap-1 text-[#94A3B8] tabular-nums">
           <Send className="h-3 w-3 text-[#22D3EE]" />
-          Pending: <strong className="text-[#F1F5F9]">{pending}</strong>
+          Pending: <strong className="text-[#F1F5F9]">{funnel.pending}</strong>
         </span>
         <span className="inline-flex items-center gap-1 text-[#94A3B8] tabular-nums">
           <AlertCircle className="h-3 w-3 text-[#F43F5E]" />
           Failed:{" "}
-          <strong className={failed > 0 ? "text-[#F43F5E]" : "text-[#F1F5F9]"}>
-            {failed}
+          <strong className={funnel.failed > 0 ? "text-[#F43F5E]" : "text-[#F1F5F9]"}>
+            {funnel.failed}
           </strong>
         </span>
         <span className="text-[#94A3B8] tabular-nums">
-          Read rate: <strong className="text-[#F1F5F9]">{funnel?.readRate ?? 0}%</strong>
+          Read rate: <strong className="text-[#F1F5F9]">{funnel.readRate}%</strong>
         </span>
       </div>
 
-      {funnel && funnel.byType.length > 0 && (
+      {funnel.byType.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-1.5">
           {funnel.byType.slice(0, 6).map((t) => (
             <span
@@ -130,6 +112,8 @@ export function MessagingFunnelCard({
             </span>
           ))}
         </div>
+      )}
+        </>
       )}
     </section>
   );
