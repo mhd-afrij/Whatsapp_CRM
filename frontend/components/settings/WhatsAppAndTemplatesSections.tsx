@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { PhoneNumberInput } from "@/components/ui/PhoneNumberInput";
 import {
   AlertTriangle,
   Check,
@@ -36,7 +37,6 @@ import {
   type WhatsAppCloudConfig,
 } from "@/lib/settings-api";
 import {
-  FieldError,
   inputCls,
   primaryBtnCls,
   secondaryBtnCls,
@@ -415,16 +415,15 @@ export function WhatsAppConnectionSection() {
             <h3 className="text-sm font-semibold text-[#F1F5F9]">Send Test Message</h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
               <div>
-                <input
-                  placeholder="+94771234567"
+                <PhoneNumberInput
                   value={testPhone}
-                  onChange={(e) => {
-                    setTestPhone(e.target.value);
+                  onChange={(val) => {
+                    setTestPhone(val);
                     setTestFieldErr(undefined);
                   }}
-                  className={inputCls}
+                  error={testFieldErr}
+                  aria-label="Test message recipient phone"
                 />
-                <FieldError message={testFieldErr} />
               </div>
               <input
                 placeholder="Message text"

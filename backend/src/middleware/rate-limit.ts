@@ -18,9 +18,24 @@ export function resetRateLimits(): void {
   }
 }
 
+function getClientKey(request: Request, keyPrefix: string): string {
+  const auth = (
+    request as Request & {
+      auth?: { userId?: string; organizationId?: string };
+    }
+  ).auth;
+  if (auth?.userId) {
+    const orgPart = auth.organizationId ? `org:${auth.organizationId}:` : "";
+    return `${keyPrefix}:${orgPart}user:${auth.userId}`;
+  }
+  const ip = request.ip || request.socket.remoteAddress || "127.0.0.1";
+  return `${keyPrefix}:ip:${ipKeyGenerator(ip)}`;
+}
+
 export function createRateLimiter(options: RateLimitOptions) {
   const store = new MemoryStore();
   stores.push(store);
+  const retryAfterSeconds = String(Math.max(1, Math.ceil(options.windowMs / 1000)));
 
   return rateLimit({
     windowMs: options.windowMs,
@@ -28,15 +43,13 @@ export function createRateLimiter(options: RateLimitOptions) {
     standardHeaders: "draft-8",
     legacyHeaders: false,
     store,
-    keyGenerator: (request: Request) => {
-      const ip = request.ip || request.socket.remoteAddress || "127.0.0.1";
-      return `${options.keyPrefix}:${ipKeyGenerator(ip)}`;
-    },
+    keyGenerator: (request: Request) => getClientKey(request, options.keyPrefix),
     skip: (request: Request) =>
       env.NODE_ENV === "test" &&
       !options.enforceInTest &&
       request.headers["x-test-ratelimit"] !== "1",
     handler: (_request, response) => {
+      response.setHeader("Retry-After", retryAfterSeconds);
       response.status(429).json({
         error: {
           code: "rate_limited",
@@ -59,14 +72,32 @@ export const loginRateLimiter = createRateLimiter({
   keyPrefix: "login",
 });
 
+export const passwordResetRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 5,
+  keyPrefix: "pwd_reset",
+});
+
 export const inviteRateLimiter = createRateLimiter({
   windowMs: 60_000,
   max: 15,
   keyPrefix: "invite",
 });
 
+export const adminMutationRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 60,
+  keyPrefix: "admin",
+});
+
 export const testMessageRateLimiter = createRateLimiter({
   windowMs: 60_000,
   max: 5,
   keyPrefix: "wa_test_msg",
+});
+
+export const webhookRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 600,
+  keyPrefix: "webhook",
 });

@@ -3,7 +3,16 @@ import type { RoleRecord } from "../../data/types";
 import { AppError } from "../auth/errors";
 import { isPermission } from "../auth/permissions";
 
-function slugify(name: string): string {
+export const MAX_ROLE_NAME_LENGTH = 80;
+
+export function slugify(name: string): string {
+  if (name.length > 256) {
+    throw new AppError(
+      400,
+      "invalid_role_name",
+      `Role name must not exceed ${MAX_ROLE_NAME_LENGTH} characters`,
+    );
+  }
   const raw = name
     .trim()
     .toLowerCase()
@@ -48,7 +57,16 @@ export async function createRole(
   validatePermissions(input.permissions);
   assertCanGrant(actorPermissions, input.permissions);
 
-  const slug = slugify(input.name);
+  const trimmedName = input.name.trim();
+  if (!trimmedName || trimmedName.length > MAX_ROLE_NAME_LENGTH) {
+    throw new AppError(
+      400,
+      "invalid_role_name",
+      `Role name must be between 1 and ${MAX_ROLE_NAME_LENGTH} characters`,
+    );
+  }
+
+  const slug = slugify(trimmedName);
   if (!slug) {
     throw new AppError(400, "invalid_role_name", "Role name is invalid");
   }
@@ -126,6 +144,17 @@ export async function updateRole(
   }
   if (role.isSystem) {
     throw new AppError(403, "system_role_immutable", "System roles cannot be edited");
+  }
+
+  if (patch.name !== undefined) {
+    const trimmedName = patch.name.trim();
+    if (!trimmedName || trimmedName.length > MAX_ROLE_NAME_LENGTH) {
+      throw new AppError(
+        400,
+        "invalid_role_name",
+        `Role name must be between 1 and ${MAX_ROLE_NAME_LENGTH} characters`,
+      );
+    }
   }
 
   if (patch.permissions) {

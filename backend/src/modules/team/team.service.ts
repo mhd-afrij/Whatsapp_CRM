@@ -393,7 +393,6 @@ export class TeamService {
     return { updated, skipped };
   }
 
-  // ---- Departments & Teams ----
   async listDepartments(orgId: string): Promise<TeamDepartment[]> {
     return teamRepository.listDepartments(orgId);
   }
@@ -569,7 +568,6 @@ export class TeamService {
     );
   }
 
-  // ---- Concurrency-safe WhatsApp Agent Assignment ----
   async assignConversation(
     actorId: string,
     orgId: string,
@@ -753,7 +751,6 @@ export class TeamService {
     }));
   }
 
-  // ---- Performance Analytics ----
   async getPerformanceAnalytics(
     orgId: string,
     range = "30d",

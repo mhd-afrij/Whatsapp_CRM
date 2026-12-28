@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/crm/AppShell";
+import { PhoneNumberInput } from "@/components/ui/PhoneNumberInput";
 import { apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -36,6 +37,7 @@ export default function ContactsPage() {
 
   const [newName, setNewName] = useState("");
   const [newPhone, setNewPhone] = useState("");
+  const [newPhoneError, setNewPhoneError] = useState<string | null>(null);
   const [newEmail, setNewEmail] = useState("");
   const [newCompany, setNewCompany] = useState("");
 
@@ -93,7 +95,7 @@ export default function ContactsPage() {
 
   async function handleCreateContact(e: FormEvent) {
     e.preventDefault();
-    if (!newName.trim() || !newPhone.trim()) return;
+    if (!newName.trim() || !newPhone.trim() || newPhoneError) return;
     const res = await apiRequest<{ item?: CrmContact; data?: CrmContact }>(
       "/api/v1/contacts",
       {
@@ -623,12 +625,12 @@ export default function ContactsPage() {
                 placeholder="Full Name"
                 className="w-full px-3.5 py-2.5 bg-[#0A0F14] rounded-xl text-[13px] text-[#EAF0F6] placeholder:text-[#93A1B0] focus:outline-none focus:ring-1 focus:ring-[#1FD19A]"
               />
-              <input
+              <PhoneNumberInput
                 required
                 value={newPhone}
-                onChange={(e) => setNewPhone(e.target.value)}
-                placeholder="WhatsApp Phone (+94 77 ...)"
-                className="w-full px-3.5 py-2.5 bg-[#0A0F14] rounded-xl text-[13px] text-[#EAF0F6] placeholder:text-[#93A1B0] focus:outline-none focus:ring-1 focus:ring-[#1FD19A]"
+                onChange={setNewPhone}
+                onValidationChange={(_valid, err) => setNewPhoneError(err)}
+                aria-label="WhatsApp Phone"
               />
               <input
                 type="email"

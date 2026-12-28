@@ -9,12 +9,13 @@ import helmet from "helmet";
 import { ZodError } from "zod";
 
 import { env } from "./config/env";
-import { csrfProtection } from "./middleware/csrf";
-import { apiRateLimiter } from "./middleware/rate-limit";
+import { csrfOriginCheck, doubleCsrfProtection } from "./middleware/csrf";
+import { apiRateLimiter, webhookRateLimiter } from "./middleware/rate-limit";
 import { AppError } from "./modules/auth/errors";
 import { authRouter } from "./modules/auth/auth.routes";
 import { auditRouter } from "./modules/audit/audit.routes";
 import { crmRouter } from "./modules/crm/crm.routes";
+import { dashboardRouter } from "./modules/dashboard/dashboard.routes";
 import { prefsRouter } from "./modules/notifications/notification-prefs.routes";
 import { settingsRouter } from "./modules/settings/settings.routes";
 import { DEFAULT_ORGANIZATION_ID } from "./modules/settings/settings.service";
@@ -51,9 +52,13 @@ export function createApp() {
     }),
   );
   app.use(cookieParser());
-  app.use(csrfProtection);
+  app.use(csrfOriginCheck);
+  app.use(doubleCsrfProtection);
 
-  app.post("/api/v1/webhooks/whatsapp", async (request: Request, response: Response) => {
+  app.post(
+    "/api/v1/webhooks/whatsapp",
+    webhookRateLimiter,
+    async (request: Request, response: Response) => {
     const rawBody =
       (request as Request & { rawBody?: Buffer }).rawBody ??
       Buffer.from(JSON.stringify(request.body ?? {}), "utf8");
@@ -73,7 +78,8 @@ export function createApp() {
       return;
     }
     response.status(200).json({ received: true });
-  });
+  },
+  );
 
   app.use("/health", livenessRouter);
   app.use("/api/v1/health", healthRouter);
@@ -84,6 +90,7 @@ export function createApp() {
   app.use("/api/v1/settings", settingsRouter);
   app.use("/api/v1/team", teamRouter);
   app.use("/api/v1/notification-prefs", prefsRouter);
+  app.use("/api/v1/dashboard", dashboardRouter);
   app.use("/api/v1", crmRouter);
   app.use("/api/whatsapp", whatsappMultiRouter);
 
@@ -120,6 +127,20 @@ export function createApp() {
         response
           .status(400)
           .json({ error: "Invalid JSON body", code: "invalid_json" });
+        return;
+      }
+
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "statusCode" in error &&
+        (error as { statusCode?: number }).statusCode === 403
+      ) {
+        const csrfErr = error as { message?: string; code?: string };
+        response.status(403).json({
+          error: csrfErr.message ?? "Invalid or missing CSRF token",
+          code: csrfErr.code ?? "csrf_invalid",
+        });
         return;
       }
 

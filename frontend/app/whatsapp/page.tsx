@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import QRCode from "qrcode";
 import { Check, Copy, Loader2, Plus, RefreshCw, X } from "lucide-react";
 import { AppShell } from "@/components/crm/AppShell";
+import { PhoneNumberInput } from "@/components/ui/PhoneNumberInput";
 import { apiRequest } from "@/lib/api";
 import {
   useWhatsAppRealtime,
@@ -791,13 +792,11 @@ export default function WhatsAppAccountsPage() {
                     >
                       Recipient number
                     </label>
-                    <input
+                    <PhoneNumberInput
                       id="recipient-number"
-                      type="text"
                       value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="94771234567"
-                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#090D16] border border-white/[0.1] text-[13px] text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
+                      onChange={setPhone}
+                      aria-label="Recipient number"
                     />
                   </div>
 
@@ -1091,19 +1090,15 @@ export default function WhatsAppAccountsPage() {
                           >
                             WhatsApp number
                           </label>
-                          <input
+                          <PhoneNumberInput
                             id="pairing-phone"
-                            type="text"
-                            inputMode="numeric"
+                            outputFormat="digits"
                             value={pairingPhone}
-                            onChange={(e) =>
-                              setPairingPhone(e.target.value.replace(/\D/g, ""))
-                            }
-                            placeholder="94771234567"
-                            className="w-full min-h-[44px] sm:min-h-0 px-3.5 py-2.5 rounded-lg bg-[#0A0F14] border border-[#344453] text-[13px] text-[#EAF0F6] placeholder:text-[#93A1B0] focus:outline-none focus:border-[#1FD19A]"
+                            onChange={setPairingPhone}
+                            aria-label="WhatsApp pairing phone number"
                           />
                           <p className="text-[11px] text-[#93A1B0]">
-                            Include country code, digits only (no + or spaces).
+                            Select country code and enter your WhatsApp number.
                           </p>
                         </div>
 

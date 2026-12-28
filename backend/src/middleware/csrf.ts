@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { doubleCsrf } from "csrf-csrf";
 import type { NextFunction, Request, Response } from "express";
 
 import { env } from "../config/env";
@@ -8,6 +8,14 @@ export const CSRF_COOKIE_NAME = "crm_csrf";
 export const CSRF_HEADER_NAME = "x-csrf-token";
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function isCrossSiteDeployment(): boolean {
+  try {
+    return new URL(env.WEB_URL).origin !== new URL(env.API_URL).origin;
+  } catch {
+    return false;
+  }
+}
 
 function allowedOrigins(): Set<string> {
   const origins = new Set<string>();
@@ -20,17 +28,6 @@ function allowedOrigins(): Set<string> {
     }
   }
   return origins;
-}
-
-function safeEqual(a: string, b: string): boolean {
-  const aBuf = Buffer.from(a);
-  const bBuf = Buffer.from(b);
-  if (aBuf.length !== bBuf.length) return false;
-  return timingSafeEqual(aBuf, bBuf);
-}
-
-export function generateCsrfToken(): string {
-  return randomBytes(32).toString("base64url");
 }
 
 function requestOrigin(request: Request): string | null {
@@ -53,15 +50,72 @@ function requestOrigin(request: Request): string | null {
   return null;
 }
 
+function getCsrfCookieOptions() {
+  const isProd = env.NODE_ENV === "production";
+  const crossSite = isProd && isCrossSiteDeployment();
+  return {
+    httpOnly: false,
+    secure: isProd,
+    sameSite: (crossSite ? "none" : "lax") as "none" | "lax",
+    path: "/",
+    ...(env.COOKIE_DOMAIN ? { domain: env.COOKIE_DOMAIN } : {}),
+  };
+}
+
+const { generateCsrfToken: generateSignedCsrfToken, doubleCsrfProtection } =
+  doubleCsrf({
+    getSecret: () =>
+      env.JWT_ACCESS_SECRET ?? "synthetix-dev-csrf-secret-change-in-production",
+    getSessionIdentifier: (request: Request) => {
+      const cookies = (
+        request as Request & { cookies?: Record<string, string> }
+      ).cookies;
+      return cookies?.crm_session || cookies?.crm_refresh || "";
+    },
+    cookieName: CSRF_COOKIE_NAME,
+    cookieOptions: getCsrfCookieOptions(),
+    getCsrfTokenFromRequest: (request: Request) => {
+      const raw = request.headers[CSRF_HEADER_NAME];
+      if (typeof raw !== "string") return undefined;
+      return raw.includes("|") ? raw.split("|")[0] : raw;
+    },
+    errorConfig: {
+      statusCode: 403,
+      message: "Invalid or missing CSRF token",
+      code: "csrf_invalid",
+    },
+    skipCsrfProtection: (request: Request) => {
+      const cookies = (
+        request as Request & { cookies?: Record<string, string> }
+      ).cookies;
+      const hasSessionCookie = Boolean(
+        cookies?.crm_session || cookies?.crm_refresh,
+      );
+      const hasBearer = Boolean(
+        request.headers.authorization?.startsWith("Bearer "),
+      );
+
+      return (
+        request.path === "/api/v1/auth/login" ||
+        request.path === "/api/v1/webhooks/whatsapp" ||
+        (!hasSessionCookie && hasBearer) ||
+        !hasSessionCookie
+      );
+    },
+  });
+
+export function generateCsrfToken(request: Request, response: Response): string {
+  return generateSignedCsrfToken(request, response, {
+    overwrite: true,
+    cookieOptions: getCsrfCookieOptions(),
+  });
+}
+
 /**
- * Protects cookie-authenticated state-changing endpoints using:
- * 1) Origin/Referer verification against configured frontend origins.
- * 2) Double-submit CSRF token validation (crm_csrf cookie vs X-CSRF-Token header).
- *
- * Requests authenticating purely via `Authorization: Bearer` (without session
- * cookies) are exempt from double-submit CSRF checks.
+ * Verifies Origin/Referer on state-changing requests against configured frontend origins
+ * before double-submit CSRF validation runs.
  */
-export function csrfProtection(
+export function csrfOriginCheck(
   request: Request,
   _response: Response,
   next: NextFunction,
@@ -77,38 +131,7 @@ export function csrfProtection(
     return;
   }
 
-  const cookies = (request as Request & { cookies?: Record<string, string> })
-    .cookies;
-  const hasSessionCookie = Boolean(
-    cookies?.crm_session || cookies?.crm_refresh,
-  );
-  const hasBearer = Boolean(
-    request.headers.authorization?.startsWith("Bearer "),
-  );
-
-  // Initial login has no session cookie yet; Bearer-only API clients are not
-  // vulnerable to ambient cookie CSRF.
-  if (
-    request.path === "/api/v1/auth/login" ||
-    (!hasSessionCookie && hasBearer) ||
-    !hasSessionCookie
-  ) {
-    next();
-    return;
-  }
-
-  const cookieToken = cookies?.[CSRF_COOKIE_NAME];
-  const headerToken = request.headers[CSRF_HEADER_NAME];
-  if (
-    typeof cookieToken !== "string" ||
-    typeof headerToken !== "string" ||
-    !cookieToken ||
-    !headerToken ||
-    !safeEqual(cookieToken, headerToken)
-  ) {
-    next(new AppError(403, "csrf_invalid", "Invalid or missing CSRF token"));
-    return;
-  }
-
   next();
 }
+
+export { doubleCsrfProtection };

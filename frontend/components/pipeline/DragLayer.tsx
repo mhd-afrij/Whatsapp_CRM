@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import { createPortal } from "react-dom";
 import type { PipelineLead, StageId } from "@/lib/pipeline-data";
 import { LeadCard } from "@/components/pipeline/LeadCard";

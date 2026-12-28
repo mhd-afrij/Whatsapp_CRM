@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 import { APPROVED_TEMPLATES } from "@/lib/inbox-data";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PhoneNumberInput } from "@/components/ui/PhoneNumberInput";
 
 export function NewChatForm({
   onSubmit,
@@ -19,6 +20,8 @@ export function NewChatForm({
 }) {
   const [name, setName] = React.useState("");
   const [phone, setPhone] = React.useState("");
+  const [phoneValid, setPhoneValid] = React.useState(true);
+  const [phoneErr, setPhoneErr] = React.useState<string | null>(null);
   const [templateId, setTemplateId] = React.useState(
     APPROVED_TEMPLATES[0]?.id ?? "tpl-greeting",
   );
@@ -35,6 +38,10 @@ export function NewChatForm({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!phoneValid) {
+      setError(phoneErr ?? "Enter a valid WhatsApp number.");
+      return;
+    }
     setSubmitting(true);
     const res = await onSubmit({ name, phone, templateId });
     setSubmitting(false);
@@ -87,13 +94,17 @@ export function NewChatForm({
         >
           WhatsApp number
         </label>
-        <Input
+        <PhoneNumberInput
           id="new-chat-phone"
-          value={phone}
-          onChange={(e) => setPhone(e.target.value)}
-          placeholder="+94 77 123 4567"
+          size="compact"
           required
-          className="h-8 border-white/[0.08] bg-[#111923] text-xs text-[#F1F5F9] focus-visible:ring-[#34d399]"
+          value={phone}
+          onChange={setPhone}
+          onValidationChange={(valid, err) => {
+            setPhoneValid(valid);
+            setPhoneErr(err);
+          }}
+          aria-label="WhatsApp number"
         />
       </div>
 

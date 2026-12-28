@@ -151,7 +151,6 @@ teamRouter.get(
   },
 );
 
-// ---- Departments ----
 teamRouter.get(
   "/departments",
   requireAuth,
@@ -204,7 +203,6 @@ teamRouter.delete(
   },
 );
 
-// ---- Teams ----
 teamRouter.get(
   "/teams",
   requireAuth,
@@ -287,7 +285,6 @@ teamRouter.delete(
   },
 );
 
-// ---- WhatsApp Agent Assignment & Routing ----
 teamRouter.get(
   "/conversations",
   requireAuth,
@@ -339,7 +336,6 @@ teamRouter.get(
   },
 );
 
-// ---- Performance Analytics ----
 teamRouter.get(
   "/analytics",
   requireAuth,

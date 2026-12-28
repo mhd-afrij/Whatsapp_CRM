@@ -153,6 +153,7 @@ export default function TeamPage() {
       setDepartments(overview.departments);
       setRoles(loadedRoles);
       setInvitations(loadedInvites);
+      setReferenceNowMs(Date.now());
 
       const defaultAgentRole =
         loadedRoles.find((r) => r.slug === "agent") ?? loadedRoles[0];
@@ -413,6 +414,7 @@ export default function TeamPage() {
         const days = dateFilter === "7d" ? 7 : 30;
         const createdMs = new Date(m.createdAt).getTime();
         if (
+          referenceNowMs !== null &&
           Number.isFinite(createdMs) &&
           referenceNowMs - createdMs > days * 86400000
         ) {

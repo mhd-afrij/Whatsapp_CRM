@@ -9,6 +9,7 @@ import {
 } from "@/lib/inbox-data";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PhoneNumberInput } from "@/components/ui/PhoneNumberInput";
 
 export function ContactEdit({
   contact,
@@ -89,11 +90,12 @@ export function ContactEdit({
         >
           Phone
         </label>
-        <Input
+        <PhoneNumberInput
           id="edit-contact-phone"
+          size="compact"
           value={phone}
-          onChange={(e) => setPhone(e.target.value)}
-          className="h-8 border-white/[0.08] bg-[#0B111A] text-xs text-[#F1F5F9] focus-visible:ring-[#34d399]"
+          onChange={setPhone}
+          aria-label="Phone"
         />
       </div>
 

@@ -181,7 +181,6 @@ class TeamRepository {
     }
   }
 
-  // ---- Departments ----
   async listDepartments(orgId: string): Promise<TeamDepartment[]> {
     this.ensureMemorySeed(orgId);
     if (isSupabaseAdminConfigured()) {
@@ -268,7 +267,6 @@ class TeamRepository {
     return this.departments.delete(id);
   }
 
-  // ---- Teams ----
   async listTeams(orgId: string): Promise<{ teams: StoredTeam[]; members: StoredTeamMember[] }> {
     this.ensureMemorySeed(orgId);
     if (isSupabaseAdminConfigured()) {
@@ -581,7 +579,6 @@ class TeamRepository {
     }
   }
 
-  // ---- Employee Profiles ----
   async listProfiles(
     orgId: string,
     defaultTimezone = "UTC",
@@ -684,7 +681,6 @@ class TeamRepository {
     return next;
   }
 
-  // ---- WhatsApp Account Access ----
   async listWhatsAppAccess(orgId: string): Promise<StoredWhatsAppAccess[]> {
     if (isSupabaseAdminConfigured()) {
       const { data, error } = await getSupabaseAdminClient()
@@ -750,7 +746,6 @@ class TeamRepository {
     );
   }
 
-  // ---- Assignment History ----
   async listAssignmentHistory(
     orgId: string,
     limit = 50,

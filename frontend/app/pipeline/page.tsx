@@ -63,10 +63,7 @@ export default function PipelinePage() {
       <div className="flex h-full min-h-0 flex-col gap-5 bg-[#0A0F14] text-[#EAF0F6]">
         <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#1FD19A]">
-              Pipeline
-            </p>
-            <h1 className="text-2xl font-semibold tracking-tight text-[#EAF0F6]">
+            <h1 className="text-xl font-semibold tracking-tight text-[#EAF0F6]">
               Sales pipeline
             </h1>
             <p className="mt-1 max-w-xl text-[13px] leading-5 text-[#93A1B0]">
