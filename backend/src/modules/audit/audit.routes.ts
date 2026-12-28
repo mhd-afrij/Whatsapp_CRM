@@ -6,7 +6,6 @@ import { apiRateLimiter } from "../../middleware/rate-limit";
 const auditRouter = Router();
 auditRouter.use(apiRateLimiter);
 
-// GET /api/v1/audit-logs - list audit logs
 auditRouter.get(
   "/",
   requireAuth,
@@ -47,7 +46,6 @@ auditRouter.get(
   }
 );
 
-// GET /api/v1/audit-logs/export.csv - export audit logs as CSV
 auditRouter.get(
   "/export.csv",
   requireAuth,

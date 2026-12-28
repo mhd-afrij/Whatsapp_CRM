@@ -123,13 +123,6 @@ function timestampOf(message: IncomingMessageShape): string {
     : new Date().toISOString();
 }
 
-/**
- * Manages independent @whiskeysockets/baileys sockets per WhatsApp account.
- *
- * Deployment constraint: exactly one server instance may own an account.
- * There is no distributed lock, so horizontal scaling would open competing
- * sockets for the same session.
- */
 export class WhatsAppManager extends EventEmitter {
   private readonly runtimes = new Map<string, AccountRuntime>();
   private readonly locks = new Map<string, Promise<unknown>>();

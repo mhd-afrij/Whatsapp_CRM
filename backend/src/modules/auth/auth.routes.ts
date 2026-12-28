@@ -96,7 +96,7 @@ function setSessionCookies(
     cookies?: Record<string, string>;
   };
   reqWithCookies.cookies = {
-    ...(reqWithCookies.cookies ?? {}),
+    ...reqWithCookies.cookies,
     crm_session: session.accessToken,
     crm_refresh: session.refreshToken,
   };

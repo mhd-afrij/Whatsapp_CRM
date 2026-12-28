@@ -8,11 +8,39 @@ export function MessagingFunnelCard({
 }: {
   funnel: DashboardMessagingFunnel | null;
 }) {
-  const sent = funnel?.sent ?? 0;
-  const delivered = funnel?.delivered ?? 0;
-  const read = funnel?.read ?? 0;
-  const failed = funnel?.failed ?? 0;
-  const pending = funnel?.pending ?? 0;
+  if (!funnel) {
+    return (
+      <section className="rounded-2xl border border-[#26364B] bg-[#111C2D] p-5">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-[#F1F5F9]">
+              WhatsApp Messaging Funnel
+            </h2>
+            <p className="text-xs text-[#94A3B8]">
+              Outbound delivery progression and message type mix
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1 rounded-lg border border-[#26364B] bg-[#0B1222] px-2.5 py-1 text-[11px] font-medium text-[#94A3B8]">
+            <CheckCheck className="h-3.5 w-3.5" />
+            —
+          </span>
+        </div>
+        <div className="mt-4 space-y-3">
+          {["Sent", "Delivered", "Read"].map((label) => (
+            <div key={label} className="space-y-1">
+              <div className="flex items-center justify-between text-xs text-[#94A3B8]">
+                <span>{label}</span>
+                <span>—</span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-[#0B1222]" />
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  const { sent, delivered, read, failed, pending } = funnel;
 
   const pct = (val: number) =>
     sent > 0 ? Math.min(100, Math.round((val / sent) * 100)) : 0;

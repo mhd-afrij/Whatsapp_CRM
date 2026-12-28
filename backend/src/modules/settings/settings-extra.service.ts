@@ -577,7 +577,7 @@ export class SettingsExtraService {
         "Rejected unverified WhatsApp webhook",
         `Invalid or missing X-Hub-Signature-256${ipAddress ? ` from ${ipAddress}` : ""}`,
         "Webhook Rejected",
-        { ...(ipAddress ? { ipAddress } : {}) },
+        (ipAddress ? { ipAddress } : {}),
       );
       return false;
     }
@@ -595,7 +595,7 @@ export class SettingsExtraService {
         "Rejected WhatsApp webhook with bad signature",
         `Signature mismatch${ipAddress ? ` from ${ipAddress}` : ""}`,
         "Webhook Rejected",
-        { ...(ipAddress ? { ipAddress } : {}) },
+        (ipAddress ? { ipAddress } : {}),
       );
       return false;
     }
@@ -609,7 +609,6 @@ export class SettingsExtraService {
     return true;
   }
 
-  // --- Templates ---
   private getOrInitTemplates(orgId: string): WhatsAppTemplateItem[] {
     let list = this.templatesByOrg.get(orgId);
     if (!list) {
@@ -795,7 +794,6 @@ export class SettingsExtraService {
     return updated;
   }
 
-  // --- Pipelines & Stages ---
   private getOrInitPipelines(orgId: string): PipelineItem[] {
     let list = this.pipelinesByOrg.get(orgId);
     if (!list) {
@@ -1053,7 +1051,6 @@ export class SettingsExtraService {
     return reordered;
   }
 
-  // --- Custom Fields (with archive-on-delete) ---
   private getOrInitCustomFields(orgId: string): CustomFieldItem[] {
     let list = this.customFieldsByOrg.get(orgId);
     if (!list) {
@@ -1210,7 +1207,6 @@ export class SettingsExtraService {
     return field;
   }
 
-  // --- Automations ---
   private getOrInitAutomations(orgId: string): AutomationRuleItem[] {
     let list = this.automationsByOrg.get(orgId);
     if (!list) {
@@ -1328,7 +1324,6 @@ export class SettingsExtraService {
     );
   }
 
-  // --- Billing ---
   async getBillingSummary(): Promise<BillingSummary> {
     const [contacts, users, conversations] = await Promise.all([
       crmRepository.listContacts(),
@@ -1357,7 +1352,6 @@ export class SettingsExtraService {
     };
   }
 
-  // --- Data Export & Danger Zone ---
   async exportWorkspaceData(
     orgId: string,
     actorId: string,
