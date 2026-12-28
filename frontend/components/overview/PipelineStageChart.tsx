@@ -38,23 +38,16 @@ export function PipelineStageChart({
         }));
 
   return (
-    <section className="rounded-2xl border border-[#26364B] bg-[#111C2D] p-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-sm font-semibold text-[#F1F5F9]">
-            Pipeline & Lead Sources
-          </h2>
-          <p className="text-xs text-[#94A3B8]">
-            {tab === "stages"
-              ? "Active leads and pipeline value across stages"
-              : "Lead acquisition breakdown by source or tag"}
-          </p>
-        </div>
+    <section className="rounded-xl border border-[#1C2733] bg-[#111820] p-4">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <h2 className="text-sm font-semibold text-[#EAF0F6]">
+          Pipeline & Lead Sources
+        </h2>
 
         <div
           role="tablist"
           aria-label="Pipeline chart view"
-          className="inline-flex rounded-xl border border-[#26364B] bg-[#0B1222] p-0.5 text-xs"
+          className="inline-flex rounded-lg border border-[#1C2733] bg-[#0A0F14] p-0.5 text-xs"
         >
           {(
             [
@@ -68,10 +61,10 @@ export function PipelineStageChart({
               role="tab"
               aria-selected={tab === item.id}
               onClick={() => setTab(item.id)}
-              className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
+              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
                 tab === item.id
-                  ? "bg-[#16243A] text-[#06D6B0]"
-                  : "text-[#94A3B8] hover:text-[#F1F5F9]"
+                  ? "bg-[#16202A] text-[#1FD19A]"
+                  : "text-[#93A1B0] hover:text-[#EAF0F6]"
               }`}
             >
               {item.label}
@@ -81,44 +74,44 @@ export function PipelineStageChart({
       </div>
 
       {chartData.length === 0 ? (
-        <div className="mt-4 flex h-[220px] items-center justify-center rounded-xl border border-dashed border-[#26364B] bg-[#0B1222] text-xs text-[#94A3B8]">
+        <div className="mt-3 flex h-[210px] items-center justify-center rounded-lg border border-dashed border-[#1C2733] bg-[#0A0F14] text-xs text-[#93A1B0]">
           No pipeline or lead data in this view.
         </div>
       ) : (
-        <div className="mt-4 h-[220px] w-full">
+        <div className="mt-3 h-[210px] w-full">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
               data={chartData}
               margin={{ top: 8, right: 8, left: -16, bottom: 0 }}
             >
-              <CartesianGrid stroke="#26364B" strokeDasharray="3 3" vertical={false} />
+              <CartesianGrid stroke="#1C2733" strokeDasharray="3 3" vertical={false} />
               <XAxis
                 dataKey="name"
-                tick={{ fill: "#94A3B8", fontSize: 11 }}
-                axisLine={{ stroke: "#26364B" }}
+                tick={{ fill: "#93A1B0", fontSize: 11 }}
+                axisLine={{ stroke: "#1C2733" }}
                 tickLine={false}
               />
               <YAxis
                 allowDecimals={false}
-                tick={{ fill: "#94A3B8", fontSize: 11 }}
+                tick={{ fill: "#93A1B0", fontSize: 11 }}
                 axisLine={false}
                 tickLine={false}
               />
               <Tooltip
-                cursor={{ fill: "rgba(34, 211, 238, 0.06)" }}
+                cursor={{ fill: "rgba(31, 209, 154, 0.06)" }}
                 contentStyle={{
-                  backgroundColor: "#0B1222",
-                  borderColor: "#26364B",
-                  borderRadius: "12px",
-                  color: "#F1F5F9",
+                  backgroundColor: "#0A0F14",
+                  borderColor: "#1C2733",
+                  borderRadius: "10px",
+                  color: "#EAF0F6",
                   fontSize: "12px",
                 }}
               />
               <Bar
                 dataKey="count"
                 name="Leads"
-                fill="#06D6B0"
-                radius={[6, 6, 0, 0]}
+                fill="#1FD19A"
+                radius={[5, 5, 0, 0]}
               />
             </BarChart>
           </ResponsiveContainer>

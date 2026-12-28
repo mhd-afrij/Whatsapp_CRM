@@ -13,34 +13,29 @@ export function FollowUpOverviewCard({
   onToggleTask: (taskId: string, completed: boolean) => void;
 }) {
   return (
-    <section className="rounded-2xl border border-[#26364B] bg-[#111C2D] p-5">
+    <section className="rounded-xl border border-[#1C2733] bg-[#111820] p-4">
       <div className="flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-semibold text-[#F1F5F9]">
-            Follow-ups & Tasks
-          </h2>
-          <p className="text-xs text-[#94A3B8]">
-            Overdue, due today, and upcoming agent callbacks
-          </p>
-        </div>
+        <h2 className="text-sm font-semibold text-[#EAF0F6]">
+          Follow-ups & Tasks
+        </h2>
         <Link
           href="/tasks"
-          className="text-xs font-medium text-[#06D6B0] hover:underline"
+          className="text-xs font-medium text-[#1FD19A] hover:underline"
         >
           Open tasks
         </Link>
       </div>
 
       {followUps.length === 0 ? (
-        <div className="mt-4 rounded-xl border border-dashed border-[#26364B] bg-[#0B1222] p-4 text-center text-xs text-[#94A3B8]">
+        <div className="mt-3 rounded-lg border border-dashed border-[#1C2733] bg-[#0A0F14] p-4 text-center text-xs text-[#93A1B0]">
           No follow-ups scheduled.
         </div>
       ) : (
-        <ul className="mt-4 space-y-2">
+        <ul className="mt-3 space-y-2">
           {followUps.slice(0, 6).map((task) => (
             <li
               key={task.id}
-              className="flex items-start justify-between gap-3 rounded-xl border border-[#26364B] bg-[#0B1222] px-3 py-2.5"
+              className="flex items-start justify-between gap-3 rounded-lg border border-[#1C2733] bg-[#0A0F14] px-3 py-2"
             >
               <button
                 type="button"

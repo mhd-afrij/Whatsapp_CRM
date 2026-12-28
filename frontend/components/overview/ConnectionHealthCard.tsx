@@ -15,38 +15,33 @@ export function ConnectionHealthCard({
   onSelectAccount: (accountId: string | null) => void;
 }) {
   return (
-    <section className="rounded-2xl border border-[#26364B] bg-[#111C2D] p-5">
+    <section className="rounded-xl border border-[#1C2733] bg-[#111820] p-4">
       <div className="flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-semibold text-[#F1F5F9]">
-            WhatsApp Connection Health
-          </h2>
-          <p className="text-xs text-[#94A3B8]">
-            Multi-account session status and line throughput
-          </p>
-        </div>
+        <h2 className="text-sm font-semibold text-[#EAF0F6]">
+          WhatsApp Connection Health
+        </h2>
         <Link
           href="/whatsapp"
-          className="text-xs font-medium text-[#06D6B0] hover:underline"
+          className="text-xs font-medium text-[#1FD19A] hover:underline"
         >
           Manage lines
         </Link>
       </div>
 
       {accounts.length === 0 ? (
-        <div className="mt-4 rounded-xl border border-dashed border-[#26364B] bg-[#0B1222] p-4 text-center">
-          <p className="text-xs text-[#94A3B8]">
-            No WhatsApp accounts configured yet.
+        <div className="mt-3 rounded-lg border border-dashed border-[#1C2733] bg-[#0A0F14] p-4 text-center">
+          <p className="text-xs text-[#93A1B0]">
+            No WhatsApp accounts configured.
           </p>
           <Link
             href="/whatsapp"
-            className="mt-2 inline-block text-xs font-medium text-[#06D6B0] hover:underline"
+            className="mt-1.5 inline-block text-xs font-medium text-[#1FD19A] hover:underline"
           >
             Connect WhatsApp account
           </Link>
         </div>
       ) : (
-        <div className="mt-4 space-y-2.5">
+        <div className="mt-3 space-y-2">
           {accounts.map((acc) => {
             const connected = acc.status === "CONNECTED";
             const hasError = acc.status === "ERROR" || Boolean(acc.lastError);
@@ -57,10 +52,10 @@ export function ConnectionHealthCard({
                 type="button"
                 onClick={() => onSelectAccount(active ? null : acc.id)}
                 className={cn(
-                  "flex w-full items-center justify-between gap-3 rounded-xl border p-3 text-left transition-colors",
+                  "flex w-full items-center justify-between gap-3 rounded-lg border p-2.5 text-left transition-colors",
                   active
-                    ? "border-[#06D6B0] bg-[#16243A]"
-                    : "border-[#26364B] bg-[#0B1222] hover:border-[#26364B]/80 hover:bg-[#16243A]/60",
+                    ? "border-[#1FD19A] bg-[#16202A]"
+                    : "border-[#1C2733] bg-[#0A0F14] hover:border-[#2A3A4B]",
                 )}
               >
                 <div className="flex min-w-0 items-center gap-2.5">

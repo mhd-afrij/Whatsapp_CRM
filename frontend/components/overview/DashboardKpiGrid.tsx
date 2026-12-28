@@ -135,14 +135,10 @@ export function DashboardKpiGrid({
       title: "Active Conversations",
       href: "/inbox",
       icon: MessageSquare,
-      sparkColor: "#0EA5E9",
-      borderClass: "border-[#0EA5E9]/30 hover:border-[#0EA5E9]/60",
-      bgGlow:
-        "bg-[radial-gradient(120%_80%_at_50%_0%,rgba(14,165,233,0.12),rgba(17,28,45,0.98)_70%)]",
       value: kpis ? `${kpis.conversations.active}` : "—",
       sublabel: kpis
-        ? "Open WhatsApp threads across active lines"
-        : "Loading conversations...",
+        ? `${kpis.conversations.total} total · ${kpis.conversations.resolved} resolved`
+        : "Open WhatsApp threads",
       series: activeSeries,
       rows: [
         { label: "Open", value: kpis ? kpis.conversations.open : "—" },
@@ -158,14 +154,10 @@ export function DashboardKpiGrid({
       title: "Pipeline conversion",
       href: "/pipeline",
       icon: TrendingUp,
-      sparkColor: "#8B5CF6",
-      borderClass: "border-[#8B5CF6]/30 hover:border-[#8B5CF6]/60",
-      bgGlow:
-        "bg-[radial-gradient(120%_80%_at_50%_0%,rgba(139,92,246,0.12),rgba(17,28,45,0.98)_70%)]",
       value: kpis ? `${kpis.leads.conversionRate}%` : "—",
       sublabel: kpis
         ? `${formatCurrency(kpis.leads.pipelineValue)} open pipeline`
-        : "Qualified leads converted to won deals",
+        : "Won deals vs total leads",
       series: [3, 4, 6, 5, 4, 6, 7, 8, 9, 10],
       rows: [
         { label: "New leads", value: kpis ? kpis.leads.newLeads : "—" },
@@ -183,14 +175,10 @@ export function DashboardKpiGrid({
       title: "Median first response",
       href: "/team",
       icon: Clock,
-      sparkColor: "#06D6B0",
-      borderClass: "border-[#06D6B0]/30 hover:border-[#06D6B0]/60",
-      bgGlow:
-        "bg-[radial-gradient(120%_80%_at_50%_0%,rgba(6,214,176,0.12),rgba(17,28,45,0.98)_70%)]",
       value: formatDuration(kpis?.team.medianFirstResponseSec ?? null),
       sublabel: kpis
         ? `${kpis.team.onlineAgents} online · ${kpis.team.totalMembers} team members`
-        : "Team SLA & availability",
+        : "Team availability",
       series: [6, 8, 7, 5, 4, 5, 6, 8, 9, 10],
       rows: [
         { label: "Online agents", value: kpis ? kpis.team.onlineAgents : "—" },
@@ -203,14 +191,10 @@ export function DashboardKpiGrid({
       title: "Pending follow-ups",
       href: "/tasks",
       icon: ListChecks,
-      sparkColor: "#F59E0B",
-      borderClass: "border-[#F59E0B]/30 hover:border-[#F59E0B]/60",
-      bgGlow:
-        "bg-[radial-gradient(120%_80%_at_50%_0%,rgba(245,158,11,0.12),rgba(17,28,45,0.98)_70%)]",
       value: kpis ? `${kpis.followUps.pending}` : "—",
       sublabel: kpis
-        ? "Scheduled callbacks & WhatsApp check-ins"
-        : "Tasks & scheduled callbacks",
+        ? `${kpis.followUps.completed} completed`
+        : "Callbacks & tasks",
       series: [4, 7, 6, 4, 5, 6, 7, 8, 9, 10],
       rows: [
         {
@@ -227,14 +211,10 @@ export function DashboardKpiGrid({
       title: "WhatsApp Messaging",
       href: "/whatsapp",
       icon: Send,
-      sparkColor: "#22D3EE",
-      borderClass: "border-[#22D3EE]/30 hover:border-[#22D3EE]/60",
-      bgGlow:
-        "bg-[radial-gradient(120%_80%_at_50%_0%,rgba(34,211,238,0.12),rgba(17,28,45,0.98)_70%)]",
       value: kpis ? `${kpis.messaging.deliveryRate}%` : "—",
       sublabel: kpis
         ? `${kpis.messaging.sent} sent · ${kpis.messaging.received} received`
-        : "Delivery rate across lines",
+        : "Delivery rate",
       series: msgSeries,
       rows: [
         { label: "Delivered", value: kpis ? kpis.messaging.delivered : "—" },
@@ -251,14 +231,10 @@ export function DashboardKpiGrid({
       title: "Contacts",
       href: "/contacts",
       icon: Contact,
-      sparkColor: "#10B981",
-      borderClass: "border-[#10B981]/30 hover:border-[#10B981]/60",
-      bgGlow:
-        "bg-[radial-gradient(120%_80%_at_50%_0%,rgba(16,185,129,0.12),rgba(17,28,45,0.98)_70%)]",
       value: kpis ? `${kpis.contacts.total}` : "—",
       sublabel: kpis
-        ? `${kpis.contacts.newContacts} active in selected range`
-        : "CRM customer directory",
+        ? `${kpis.contacts.newContacts} active in range`
+        : "Customer directory",
       series: [5, 6, 6, 7, 8, 7, 9, 9, 10, 11],
       rows: [
         { label: "New / active", value: kpis ? kpis.contacts.newContacts : "—" },
@@ -279,48 +255,41 @@ export function DashboardKpiGrid({
           <Link
             key={card.id}
             href={card.href}
-            className={cn(
-              "group relative flex flex-col justify-between overflow-hidden rounded-xl border transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06D6B0]",
-              card.borderClass,
-              card.bgGlow,
-            )}
+            className="group relative flex flex-col justify-between overflow-hidden rounded-xl border border-[#1C2733] bg-[#111820] transition-colors duration-150 hover:border-[#2A3A4B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
           >
             <div className="p-3 pb-0">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-[11px] font-medium text-[#94A3B8]">
+                  <p className="text-[11px] font-medium text-[#93A1B0]">
                     {card.title}
                   </p>
                   <p
                     className={cn(
-                      "mt-0.5 text-xl font-semibold tracking-tight text-[#F1F5F9] tabular-nums",
+                      "mt-0.5 text-xl font-semibold tracking-tight text-[#EAF0F6] tabular-nums",
                       loading && !kpis && "animate-pulse opacity-60",
                     )}
                   >
                     {card.value}
                   </p>
-                  <p className="mt-0.5 truncate text-[10px] text-[#94A3B8]">
+                  <p className="mt-0.5 truncate text-[10px] text-[#93A1B0]">
                     {card.sublabel}
                   </p>
                 </div>
-                <span
-                  className="shrink-0 rounded-lg border border-white/[0.08] bg-[#0B1222]/80 p-1.5 text-[#94A3B8] transition-colors group-hover:text-[#F1F5F9]"
-                  style={{ color: card.sparkColor }}
-                >
+                <span className="shrink-0 rounded-lg border border-[#1C2733] bg-[#0A0F14] p-1.5 text-[#93A1B0] transition-colors group-hover:text-[#1FD19A]">
                   <Icon className="h-3.5 w-3.5" />
                 </span>
               </div>
 
-              <div className="mt-2 grid grid-cols-3 gap-1.5 border-t border-white/[0.07] pt-1.5">
+              <div className="mt-2 grid grid-cols-3 gap-1.5 border-t border-[#1C2733] pt-1.5">
                 {card.rows.map((r) => (
                   <div key={r.label} className="min-w-0">
-                    <p className="truncate text-[10px] text-[#94A3B8]">
+                    <p className="truncate text-[10px] text-[#93A1B0]">
                       {r.label}
                     </p>
                     <p
                       className={cn(
                         "truncate text-[11px] font-semibold tabular-nums",
-                        r.danger ? "text-[#F43F5E]" : "text-[#F1F5F9]",
+                        r.danger ? "text-[#F43F5E]" : "text-[#EAF0F6]",
                       )}
                     >
                       {r.value}
@@ -333,7 +302,7 @@ export function DashboardKpiGrid({
             <div className="mt-0.5 px-0.5 pb-0.5">
               <Sparkline
                 values={card.series}
-                color={card.sparkColor}
+                color="#1FD19A"
                 gradientId={`kpi-spark-${card.id}`}
               />
             </div>

@@ -390,10 +390,7 @@ export default function AnalyticsPage() {
         {/* Header & Range Switcher */}
         <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#1FD19A]">
-              Analytics
-            </p>
-            <h1 className="text-2xl font-semibold tracking-tight text-[#EAF0F6]">
+            <h1 className="text-xl font-semibold tracking-tight text-[#EAF0F6]">
               Analytics &amp; Reports
             </h1>
             <p className="mt-1 text-[13px] leading-5 text-[#93A1B0]">

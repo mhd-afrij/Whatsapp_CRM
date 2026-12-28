@@ -285,22 +285,17 @@ export function OverviewDashboard() {
       searchValue={searchQuery}
       onSearchChange={setSearchQuery}
     >
-      <div className="space-y-5 bg-[#080D19] text-[#F1F5F9]">
-        {/* Welcome & Operational Control Bar */}
-        <header className="flex flex-col gap-4 rounded-2xl border border-[#26364B] bg-[#111C2D] p-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-1">
+      <div className="space-y-4 bg-[#0A0F14] text-[#EAF0F6]">
+        {/* Compact Workspace Header */}
+        <header className="flex flex-col gap-3 border-b border-[#1C2733] pb-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="space-y-0.5">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xl font-semibold tracking-tight text-[#F1F5F9]">
+              <h1 className="text-xl font-semibold tracking-tight text-[#EAF0F6]">
                 Welcome back
               </h1>
-              {data?.meta.workspaceName && (
-                <span className="rounded-lg border border-[#26364B] bg-[#0B1222] px-2 py-0.5 text-[11px] font-medium text-[#22D3EE]">
-                  {data.meta.workspaceName}
-                </span>
-              )}
               <span
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] font-medium",
+                  "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium",
                   connectedAccountsCount > 0
                     ? "border-[#10B981]/30 bg-[#10B981]/10 text-[#10B981]"
                     : "border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#F59E0B]",
@@ -308,14 +303,14 @@ export function OverviewDashboard() {
               >
                 <Wifi className="h-3 w-3" />
                 {totalAccountsCount > 0
-                  ? `${connectedAccountsCount}/${totalAccountsCount} WhatsApp live`
+                  ? `${connectedAccountsCount}/${totalAccountsCount} live`
                   : "WhatsApp ready"}
               </span>
             </div>
-            <p className="text-xs text-[#94A3B8]">
+            <p className="text-xs text-[#93A1B0]">
               {data
-                ? `${data.meta.from} to ${data.meta.to} · ${data.kpis.team.onlineAgents} agents online · ${data.meta.roleName} (${data.meta.scope === "mine" ? "My workspace" : "Organization"})`
-                : "WhatsApp sales, messaging, pipeline, and team performance across your workspace."}
+                ? `${data.meta.workspaceName} · ${data.meta.from} to ${data.meta.to} · ${data.kpis.team.onlineAgents} online`
+                : "Workspace overview"}
             </p>
           </div>
 

@@ -123,10 +123,7 @@ export default function TagsPage() {
     <AppShell searchPlaceholder="Search conversations, contacts, tags...">
       <div className="w-full space-y-5 text-[#EAF0F6]">
         <header className="flex flex-col gap-1">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#1FD19A]">
-            CRM Data
-          </p>
-          <h1 className="text-2xl font-semibold tracking-tight text-[#EAF0F6]">
+          <h1 className="text-xl font-semibold tracking-tight text-[#EAF0F6]">
             Tags &amp; Segments
           </h1>
           <p className="text-[13px] leading-5 text-[#93A1B0]">

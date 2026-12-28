@@ -10,33 +10,28 @@ export function TeamPerformanceCard({
   members: DashboardTeamMemberMetric[];
 }) {
   return (
-    <section className="rounded-2xl border border-[#26364B] bg-[#111C2D] p-5">
+    <section className="rounded-xl border border-[#1C2733] bg-[#111820] p-4">
       <div className="flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-semibold text-[#F1F5F9]">
-            Team Performance
-          </h2>
-          <p className="text-xs text-[#94A3B8]">
-            Availability, active workload, and resolved chats
-          </p>
-        </div>
+        <h2 className="text-sm font-semibold text-[#EAF0F6]">
+          Team Performance
+        </h2>
         <Link
           href="/team"
-          className="text-xs font-medium text-[#06D6B0] hover:underline"
+          className="text-xs font-medium text-[#1FD19A] hover:underline"
         >
           View team
         </Link>
       </div>
 
       {members.length === 0 ? (
-        <div className="mt-4 rounded-xl border border-dashed border-[#26364B] bg-[#0B1222] p-4 text-center text-xs text-[#94A3B8]">
+        <div className="mt-3 rounded-lg border border-dashed border-[#1C2733] bg-[#0A0F14] p-4 text-center text-xs text-[#93A1B0]">
           No team activity recorded yet.
         </div>
       ) : (
-        <div className="mt-4 overflow-x-auto">
+        <div className="mt-3 overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
-              <tr className="border-b border-[#26364B] text-[11px] text-[#94A3B8]">
+              <tr className="border-b border-[#1C2733] text-[11px] text-[#93A1B0]">
                 <th className="pb-2 font-medium">Agent</th>
                 <th className="pb-2 font-medium">Status</th>
                 <th className="pb-2 text-right font-medium">Assigned</th>

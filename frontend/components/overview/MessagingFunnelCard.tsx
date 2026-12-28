@@ -17,102 +17,96 @@ export function MessagingFunnelCard({
       label: "Sent",
       count: sent,
       percent: sent > 0 ? 100 : 0,
-      barColor: "bg-[#22D3EE]",
+      barColor: "bg-[#1FD19A]",
     },
     {
       label: "Delivered",
       count: funnel?.delivered ?? 0,
       percent: pct(funnel?.delivered ?? 0),
-      barColor: "bg-[#06D6B0]",
+      barColor: "bg-[#1FD19A]/70",
     },
     {
       label: "Read",
       count: funnel?.read ?? 0,
       percent: pct(funnel?.read ?? 0),
-      barColor: "bg-[#8B5CF6]",
+      barColor: "bg-[#1FD19A]/45",
     },
   ];
 
   return (
-    <section className="rounded-2xl border border-[#26364B] bg-[#111C2D] p-5">
+    <section className="rounded-xl border border-[#1C2733] bg-[#111820] p-4">
       <div className="flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-semibold text-[#F1F5F9]">
-            WhatsApp Messaging Funnel
-          </h2>
-          <p className="text-xs text-[#94A3B8]">
-            Outbound delivery progression and message type mix
-          </p>
-        </div>
-        <span className="inline-flex items-center gap-1 rounded-lg border border-[#26364B] bg-[#0B1222] px-2.5 py-1 text-[11px] font-medium text-[#06D6B0] tabular-nums">
+        <h2 className="text-sm font-semibold text-[#EAF0F6]">
+          WhatsApp Messaging Funnel
+        </h2>
+        <span className="inline-flex items-center gap-1 rounded-md border border-[#1C2733] bg-[#0A0F14] px-2 py-0.5 text-[11px] font-medium text-[#1FD19A] tabular-nums">
           <CheckCheck className="h-3.5 w-3.5" />
-          {funnel ? `${funnel.deliveryRate}% delivered` : "Loading..."}
+          {funnel ? `${funnel.deliveryRate}% delivered` : "—"}
         </span>
       </div>
 
       {!funnel ? (
-        <div className="mt-4 space-y-3">
+        <div className="mt-3 space-y-2.5">
           {stages.map((st) => (
             <div key={st.label} className="space-y-1">
-              <div className="flex items-center justify-between text-xs text-[#94A3B8]">
+              <div className="flex items-center justify-between text-xs text-[#93A1B0]">
                 <span>{st.label}</span>
                 <span>—</span>
               </div>
-              <div className="h-2 w-full rounded-full bg-[#0B1222]" />
+              <div className="h-2 w-full rounded-full bg-[#0A0F14]" />
             </div>
           ))}
         </div>
       ) : (
         <>
-
-      <div className="mt-4 space-y-3">
-        {stages.map((st) => (
-          <div key={st.label} className="space-y-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-[#F1F5F9]">{st.label}</span>
-              <span className="tabular-nums text-[#94A3B8]">
-                {st.count.toLocaleString()} ({st.percent}%)
-              </span>
-            </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-[#0B1222]">
-              <div
-                className={`h-full rounded-full ${st.barColor} transition-all`}
-                style={{ width: `${st.percent}%` }}
-              />
-            </div>
+          <div className="mt-3 space-y-2.5">
+            {stages.map((st) => (
+              <div key={st.label} className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#EAF0F6]">{st.label}</span>
+                  <span className="tabular-nums text-[#93A1B0]">
+                    {st.count.toLocaleString()} ({st.percent}%)
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-[#0A0F14]">
+                  <div
+                    className={`h-full rounded-full ${st.barColor} transition-all`}
+                    style={{ width: `${st.percent}%` }}
+                  />
+                </div>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
 
-      <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-[#26364B] pt-3 text-[11px]">
-        <span className="inline-flex items-center gap-1 text-[#94A3B8] tabular-nums">
-          <Send className="h-3 w-3 text-[#22D3EE]" />
-          Pending: <strong className="text-[#F1F5F9]">{funnel.pending}</strong>
-        </span>
-        <span className="inline-flex items-center gap-1 text-[#94A3B8] tabular-nums">
-          <AlertCircle className="h-3 w-3 text-[#F43F5E]" />
-          Failed:{" "}
-          <strong className={funnel.failed > 0 ? "text-[#F43F5E]" : "text-[#F1F5F9]"}>
-            {funnel.failed}
-          </strong>
-        </span>
-        <span className="text-[#94A3B8] tabular-nums">
-          Read rate: <strong className="text-[#F1F5F9]">{funnel.readRate}%</strong>
-        </span>
-      </div>
-
-      {funnel.byType.length > 0 && (
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {funnel.byType.slice(0, 6).map((t) => (
-            <span
-              key={t.type}
-              className="rounded-lg border border-[#26364B] bg-[#0B1222] px-2 py-0.5 text-[11px] text-[#94A3B8] tabular-nums"
-            >
-              {t.type}: <span className="font-medium text-[#F1F5F9]">{t.count}</span>
+          <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-[#1C2733] pt-2.5 text-[11px]">
+            <span className="inline-flex items-center gap-1 text-[#93A1B0] tabular-nums">
+              <Send className="h-3 w-3 text-[#1FD19A]" />
+              Pending: <strong className="text-[#EAF0F6]">{funnel.pending}</strong>
             </span>
-          ))}
-        </div>
-      )}
+            <span className="inline-flex items-center gap-1 text-[#93A1B0] tabular-nums">
+              <AlertCircle className="h-3 w-3 text-[#F43F5E]" />
+              Failed:{" "}
+              <strong className={funnel.failed > 0 ? "text-[#F43F5E]" : "text-[#EAF0F6]"}>
+                {funnel.failed}
+              </strong>
+            </span>
+            <span className="text-[#93A1B0] tabular-nums">
+              Read rate: <strong className="text-[#EAF0F6]">{funnel.readRate}%</strong>
+            </span>
+          </div>
+
+          {funnel.byType.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {funnel.byType.slice(0, 6).map((t) => (
+                <span
+                  key={t.type}
+                  className="rounded-md border border-[#1C2733] bg-[#0A0F14] px-2 py-0.5 text-[11px] text-[#93A1B0] tabular-nums"
+                >
+                  {t.type}: <span className="font-medium text-[#EAF0F6]">{t.count}</span>
+                </span>
+              ))}
+            </div>
+          )}
         </>
       )}
     </section>
