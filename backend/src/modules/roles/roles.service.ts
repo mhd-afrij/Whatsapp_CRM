@@ -61,6 +61,56 @@ export async function createRole(
   });
 }
 
+export function computeRoleDiff(
+  previousPermissions: string[],
+  nextPermissions: string[],
+): { added: string[]; removed: string[] } {
+  const prevSet = new Set(previousPermissions);
+  const nextSet = new Set(nextPermissions);
+  return {
+    added: nextPermissions.filter((p) => !prevSet.has(p)),
+    removed: previousPermissions.filter((p) => !nextSet.has(p)),
+  };
+}
+
+export async function duplicateRole(
+  actorPermissions: string[],
+  sourceRoleId: string,
+  name?: string,
+  now = new Date(),
+): Promise<RoleRecord> {
+  const source = await repositories.roles.findById(sourceRoleId);
+  if (!source) {
+    throw new AppError(404, "role_not_found", "Role not found");
+  }
+  const nextName = (name?.trim() || `${source.name} Copy`).slice(0, 80);
+  return createRole(
+    actorPermissions,
+    { name: nextName, permissions: source.permissions },
+    now,
+  );
+}
+
+export async function deleteRole(roleId: string): Promise<void> {
+  const role = await repositories.roles.findById(roleId);
+  if (!role) {
+    throw new AppError(404, "role_not_found", "Role not found");
+  }
+  if (role.isSystem) {
+    throw new AppError(403, "system_role_immutable", "System roles cannot be deleted");
+  }
+  const users = await repositories.users.list();
+  const assignedCount = users.filter((u) => u.roleId === roleId).length;
+  if (assignedCount > 0) {
+    throw new AppError(
+      409,
+      "role_in_use",
+      `Cannot delete role while ${assignedCount} member(s) are assigned to it`,
+    );
+  }
+  await repositories.roles.delete(roleId);
+}
+
 export async function updateRole(
   actorPermissions: string[],
   roleId: string,

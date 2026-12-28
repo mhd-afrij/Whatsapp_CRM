@@ -67,7 +67,7 @@ export function QuickAdd({
     <form
       onSubmit={handleSubmit}
       aria-label="Quick add task"
-      className="rounded-[12px] border border-[#222D38] bg-[#111820] px-3 py-2"
+      className="shrink-0 rounded-[12px] border border-[#1C2733] bg-[#0D141B] px-3 py-1.5"
     >
       <div className="flex items-center gap-2">
         <label htmlFor="quick-add-input" className="sr-only">
@@ -90,7 +90,7 @@ export function QuickAdd({
         <button
           type="submit"
           disabled={!raw.trim()}
-          className="inline-flex h-7 items-center gap-1 rounded-[8px] bg-[#1FD19A] px-2.5 text-xs font-semibold text-[#04241A] hover:bg-[#19B987] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[8px] bg-[#1FD19A] px-2.5 text-xs font-semibold text-[#04241A] hover:bg-[#19B987] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
         >
           <Plus className="size-3.5" aria-hidden="true" />
           Add

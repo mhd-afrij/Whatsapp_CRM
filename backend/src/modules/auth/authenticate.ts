@@ -45,13 +45,17 @@ export async function authenticateRawToken(
   }
 
   if (claims) {
-    const [user, familyActive, role] = await Promise.all([
+    const [user, familyActive] = await Promise.all([
       repositories.users.findById(claims.userId),
       repositories.refreshTokens.isFamilyActive(claims.familyId, new Date()),
-      repositories.roles.findById(claims.roleId),
     ]);
 
-    if (!user || user.status !== "active" || !familyActive || !role) {
+    if (!user || user.status !== "active" || !familyActive) {
+      throw unauthenticated();
+    }
+
+    const role = await repositories.roles.findById(user.roleId);
+    if (!role) {
       throw unauthenticated();
     }
 

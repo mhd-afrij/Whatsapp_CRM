@@ -1,67 +1,68 @@
 import { Router, type Request, type Response } from "express";
-import { notificationPrefsService } from "./notification-prefs.service";
-import { requireAuth, requirePermission } from "../auth/auth.middleware";
-import { getErrorDetails } from "../auth/errors";
+import { notificationEventTypeSchema } from "@whatsapp-crm/shared";
+import { z } from "zod";
+
 import { apiRateLimiter } from "../../middleware/rate-limit";
+import { requireAuth, requirePermission } from "../auth/auth.middleware";
+import {
+  notificationPrefsService,
+  type NotificationType,
+} from "./notification-prefs.service";
 
 const prefsRouter = Router();
 prefsRouter.use(apiRateLimiter);
 
-// GET /api/v1/notification-prefs - get user notification preferences
+const updatePrefsSchema = z.array(
+  z.object({
+    type: notificationEventTypeSchema,
+    in_app: z.boolean().optional(),
+    email: z.boolean().optional(),
+    push: z.boolean().optional(),
+  }),
+);
+
 prefsRouter.get(
   "/",
   requireAuth,
   requirePermission("settings.view"),
   async (request: Request, response: Response) => {
-    const userId = request.auth?.user.id;
-
-    if (!userId) {
-      response.status(401).json({
-        error: { code: "unauthenticated", message: "User ID required" },
-      });
-      return;
-    }
-
-    try {
-      const prefs = await notificationPrefsService.getUserPrefs(userId);
-      response.json({ data: prefs });
-    } catch {
-      response.status(500).json({
-        error: { code: "internal_error", message: "Failed to fetch notification preferences" },
-      });
-    }
-  }
+    const userId = request.auth!.user.id;
+    const prefs = await notificationPrefsService.getUserPrefs(userId);
+    response.json({ data: prefs });
+  },
 );
 
-// PUT /api/v1/notification-prefs - update user notification preferences
 prefsRouter.put(
   "/",
   requireAuth,
-  requirePermission("settings.manage"),
+  requirePermission("settings.view"),
   async (request: Request, response: Response) => {
-    const userId = request.auth?.user.id;
-    const prefs = request.body;
-
-    if (!userId || !Array.isArray(prefs)) {
+    const parsed = updatePrefsSchema.safeParse(request.body);
+    if (!parsed.success) {
       response.status(400).json({
-        error: { code: "bad_request", message: "userId and prefs array required" },
+        code: "validation_error",
+        message: parsed.error.issues[0]?.message ?? "Invalid notification preferences",
+        error: {
+          code: "validation_error",
+          message: parsed.error.issues[0]?.message ?? "Invalid notification preferences",
+        },
       });
       return;
     }
 
-    try {
-      const updated = await notificationPrefsService.updateUserPrefs(
-        userId,
-        prefs
-      );
-      response.json({ data: updated });
-    } catch (err) {
-      const error = getErrorDetails(err);
-      response.status(error.status).json({
-        error: { code: error.code, message: error.message },
-      });
-    }
-  }
+    const updated = await notificationPrefsService.updateUserPrefs(
+      request.auth!.user.id,
+      parsed.data.map((p) => ({
+        type: p.type as NotificationType,
+        ...(p.in_app !== undefined ? { in_app: p.in_app } : {}),
+        ...(p.email !== undefined ? { email: p.email } : {}),
+        ...(p.push !== undefined ? { push: p.push } : {}),
+      })),
+      request.auth!.user.email,
+      request.ip || request.socket.remoteAddress || undefined,
+    );
+    response.json({ data: updated });
+  },
 );
 
 export { prefsRouter };

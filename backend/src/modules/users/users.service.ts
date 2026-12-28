@@ -198,6 +198,13 @@ export async function updateUser(
   const target = await requireUser(targetId);
 
   if (patch.roleId && patch.roleId !== target.roleId) {
+    if (actorId === targetId) {
+      throw new AppError(
+        403,
+        "cannot_change_own_role",
+        "You cannot change your own role",
+      );
+    }
     const nextRole = await repositories.roles.findById(patch.roleId);
     if (!nextRole) {
       throw new AppError(404, "role_not_found", "Role not found");
@@ -277,4 +284,47 @@ export async function deleteUser(
 
 export function normalizeInviteEmail(email: string): string {
   return normalizeEmail(email);
+}
+
+export async function listPendingInvitations(now = new Date()) {
+  const pending = await repositories.invitations.listPending(now);
+  const roles = await repositories.roles.list();
+  const rolesById = new Map(roles.map((r) => [r.id, r]));
+  return pending.map((inv) => ({
+    id: inv.id,
+    email: inv.email,
+    roleId: inv.roleId,
+    roleName: rolesById.get(inv.roleId)?.name ?? "Agent",
+    invitedBy: inv.invitedBy,
+    expiresAt: inv.expiresAt.toISOString(),
+    createdAt: inv.createdAt.toISOString(),
+  }));
+}
+
+export async function resendInvitation(
+  actorId: string,
+  actorPermissions: string[],
+  invitationId: string,
+  now = new Date(),
+): Promise<InvitationSummary> {
+  const existing = await repositories.invitations.findById(invitationId);
+  if (!existing || existing.acceptedAt !== null) {
+    throw new AppError(404, "invitation_not_found", "Pending invitation not found");
+  }
+  await repositories.invitations.revoke(invitationId);
+  return createInvitation(
+    actorPermissions,
+    existing.email,
+    existing.roleId,
+    actorId,
+    now,
+  );
+}
+
+export async function revokeInvitation(invitationId: string): Promise<void> {
+  const existing = await repositories.invitations.findById(invitationId);
+  if (!existing || existing.acceptedAt !== null) {
+    throw new AppError(404, "invitation_not_found", "Pending invitation not found");
+  }
+  await repositories.invitations.revoke(invitationId);
 }

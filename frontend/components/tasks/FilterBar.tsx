@@ -70,13 +70,13 @@ export function FilterBar({
   return (
     <section
       aria-label="Task filters"
-      className="flex flex-col gap-2.5 rounded-[12px] border border-[#222D38] bg-[#111820] p-3"
+      className="flex shrink-0 flex-col gap-2 rounded-[12px] border border-[#1C2733] bg-[#0D141B] px-3 py-2.5"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div
           role="tablist"
           aria-label="Status filters"
-          className="flex flex-wrap items-center gap-1.5"
+          className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0"
         >
           {statusChips.map((chip) => {
             const active = filters.status === chip.id;
@@ -88,10 +88,10 @@ export function FilterBar({
                 aria-selected={active}
                 onClick={() => onChange({ ...filters, status: chip.id })}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-[8px] border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]",
+                  "inline-flex shrink-0 items-center gap-1.5 rounded-[8px] border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]",
                   active
                     ? "border-[#1FD19A]/60 bg-[#1FD19A]/15 text-[#1FD19A]"
-                    : "border-[#222D38] bg-[#0A0F14] text-[#93A1B0] hover:text-[#EAF0F6]",
+                    : "border-[#1C2733] bg-[#0A1016] text-[#93A1B0] hover:text-[#EAF0F6]",
                 )}
               >
                 <span>{chip.label}</span>
@@ -116,7 +116,7 @@ export function FilterBar({
               value={filters.search}
               onChange={(e) => onChange({ ...filters, search: e.target.value })}
               placeholder="Search title or contact/lead..."
-              className="h-8 w-52 rounded-[8px] border border-[#344453] bg-[#0A0F14] pl-8 pr-2.5 text-xs text-[#EAF0F6] placeholder:text-[#93A1B0]/70 focus-visible:border-[#1FD19A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
+              className="h-8 w-44 rounded-[8px] border border-[#243140] bg-[#0A1016] pl-8 pr-2.5 text-xs text-[#EAF0F6] placeholder:text-[#93A1B0]/70 focus-visible:border-[#1FD19A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A] sm:w-52"
             />
           </div>
 
@@ -129,7 +129,7 @@ export function FilterBar({
             onChange={(e) =>
               onChange({ ...filters, assigneeId: e.target.value })
             }
-            className="h-8 rounded-[8px] border border-[#344453] bg-[#0A0F14] px-2.5 text-xs text-[#EAF0F6] focus-visible:border-[#1FD19A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
+            className="h-8 rounded-[8px] border border-[#243140] bg-[#0A1016] px-2.5 text-xs text-[#EAF0F6] focus-visible:border-[#1FD19A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
           >
             <option value="all">All assignees</option>
             {assignees.map((a) => (
@@ -151,7 +151,7 @@ export function FilterBar({
                 priority: e.target.value as "all" | TaskPriority,
               })
             }
-            className="h-8 rounded-[8px] border border-[#344453] bg-[#0A0F14] px-2.5 text-xs text-[#EAF0F6] focus-visible:border-[#1FD19A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
+            className="h-8 rounded-[8px] border border-[#243140] bg-[#0A1016] px-2.5 text-xs text-[#EAF0F6] focus-visible:border-[#1FD19A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
           >
             <option value="all">All priorities</option>
             <option value="High">High</option>
@@ -171,7 +171,7 @@ export function FilterBar({
                 linkedType: e.target.value as TasksFilterState["linkedType"],
               })
             }
-            className="h-8 rounded-[8px] border border-[#344453] bg-[#0A0F14] px-2.5 text-xs text-[#EAF0F6] focus-visible:border-[#1FD19A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
+            className="h-8 rounded-[8px] border border-[#243140] bg-[#0A1016] px-2.5 text-xs text-[#EAF0F6] focus-visible:border-[#1FD19A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
           >
             <option value="all">All records</option>
             <option value="contact">Contact</option>

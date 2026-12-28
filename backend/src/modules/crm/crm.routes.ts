@@ -3,8 +3,10 @@ import { Router, type Request, type Response } from "express";
 import {
   createContactSchema,
   createMessageSchema,
+  createSegmentSchema,
   createTagSchema,
   createTaskSchema,
+  customFieldTypeSchema,
   updateTaskSchema,
 } from "@whatsapp-crm/shared";
 import { z } from "zod";
@@ -13,6 +15,8 @@ import { apiRateLimiter } from "../../middleware/rate-limit";
 import { requireAuth, requirePermission } from "../auth/auth.middleware";
 import { getErrorDetails } from "../auth/errors";
 import { whatsappManager } from "../whatsapp/whatsapp.manager";
+import { DEFAULT_ORGANIZATION_ID } from "../settings/settings.service";
+import { settingsExtraService } from "../settings/settings-extra.service";
 import { crmService } from "./crm.service";
 
 const crmRouter = Router();
@@ -264,15 +268,13 @@ crmRouter.get(
   requireAuth,
   requirePermission("crm.lead.edit"),
   async (request: Request, response: Response) => {
-    try {
-      const fields = await crmService.listCustomFields();
-      response.json({ data: fields });
-    } catch {
-      response.status(500).json({
-        error: { code: "internal_error", message: "Failed to fetch custom fields" },
-      });
-    }
-  }
+    const includeArchived = request.query.includeArchived === "true";
+    const fields = await settingsExtraService.listCustomFields(
+      DEFAULT_ORGANIZATION_ID,
+      includeArchived,
+    );
+    response.json({ data: fields, items: fields });
+  },
 );
 
 // POST /api/v1/custom-fields - create custom field
@@ -281,29 +283,133 @@ crmRouter.post(
   requireAuth,
   requirePermission("crm.lead.manage"),
   async (request: Request, response: Response) => {
-    const { name, type, required } = request.body;
+    const parsed = z
+      .object({
+        name: z.string().trim().min(1).max(80),
+        type: z
+          .union([customFieldTypeSchema, z.literal("dropdown")])
+          .default("text"),
+        options: z.array(z.string().trim().min(1)).max(50).optional(),
+        required: z.boolean().optional(),
+        showOnContact: z.boolean().optional(),
+        showOnLead: z.boolean().optional(),
+      })
+      .safeParse(request.body);
 
-    if (!name) {
+    if (!parsed.success) {
       response.status(400).json({
-        error: { code: "bad_request", message: "field name required" },
+        error: {
+          code: "validation_error",
+          message: parsed.error.issues[0]?.message ?? "Invalid custom field payload",
+        },
       });
       return;
     }
 
-    try {
-      const field = await crmService.createCustomField(
-        name,
-        type as "text" | "number" | "date" | "dropdown",
-        required,
-      );
-      response.status(201).json({ data: field });
-    } catch (err) {
-      const error = getErrorDetails(err);
-      response.status(error.status).json({
-        error: { code: error.code, message: error.message },
+    const mappedType =
+      parsed.data.type === "dropdown" ? "single_select" : parsed.data.type;
+    const field = await settingsExtraService.createCustomField(
+      DEFAULT_ORGANIZATION_ID,
+      {
+        name: parsed.data.name,
+        type: mappedType,
+        ...(parsed.data.options ? { options: parsed.data.options } : {}),
+        ...(parsed.data.required !== undefined
+          ? { required: parsed.data.required }
+          : {}),
+        ...(parsed.data.showOnContact !== undefined
+          ? { showOnContact: parsed.data.showOnContact }
+          : {}),
+        ...(parsed.data.showOnLead !== undefined
+          ? { showOnLead: parsed.data.showOnLead }
+          : {}),
+      },
+      request.auth!.user.id,
+      request.auth!.user.email,
+      request.ip || request.socket.remoteAddress || undefined,
+    );
+    response.status(201).json({ data: field });
+  },
+);
+
+crmRouter.patch(
+  "/custom-fields/reorder",
+  requireAuth,
+  requirePermission("crm.lead.manage"),
+  async (request: Request, response: Response) => {
+    const parsed = z
+      .object({ fieldIds: z.array(z.string().min(1)).min(1) })
+      .safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({
+        error: { code: "validation_error", message: "fieldIds array required" },
       });
+      return;
     }
-  }
+    const items = await settingsExtraService.reorderCustomFields(
+      DEFAULT_ORGANIZATION_ID,
+      parsed.data.fieldIds,
+      request.auth!.user.id,
+      request.auth!.user.email,
+      request.ip || request.socket.remoteAddress || undefined,
+    );
+    response.json({ data: items, items });
+  },
+);
+
+crmRouter.patch(
+  "/custom-fields/:id",
+  requireAuth,
+  requirePermission("crm.lead.manage"),
+  async (request: Request, response: Response) => {
+    const parsed = z
+      .object({
+        name: z.string().trim().min(1).max(80).optional(),
+        type: customFieldTypeSchema.optional(),
+        options: z.array(z.string().trim().min(1)).max(50).optional(),
+        required: z.boolean().optional(),
+        showOnContact: z.boolean().optional(),
+        showOnLead: z.boolean().optional(),
+      })
+      .safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({
+        error: {
+          code: "validation_error",
+          message: parsed.error.issues[0]?.message ?? "Invalid custom field update",
+        },
+      });
+      return;
+    }
+    const cleanPatch = Object.fromEntries(
+      Object.entries(parsed.data).filter(([, v]) => v !== undefined),
+    );
+    const updated = await settingsExtraService.updateCustomField(
+      DEFAULT_ORGANIZATION_ID,
+      String(request.params.id),
+      cleanPatch,
+      request.auth!.user.id,
+      request.auth!.user.email,
+      request.ip || request.socket.remoteAddress || undefined,
+    );
+    response.json({ data: updated });
+  },
+);
+
+crmRouter.delete(
+  "/custom-fields/:id",
+  requireAuth,
+  requirePermission("crm.lead.manage"),
+  async (request: Request, response: Response) => {
+    const archived = await settingsExtraService.archiveCustomField(
+      DEFAULT_ORGANIZATION_ID,
+      String(request.params.id),
+      request.auth!.user.id,
+      request.auth!.user.email,
+      request.ip || request.socket.remoteAddress || undefined,
+    );
+    response.json({ archived: true, data: archived });
+  },
 );
 
 // GET /api/v1/overview - real CRM dashboard overview
@@ -567,6 +673,90 @@ crmRouter.post(
   },
 );
 
+// PATCH /api/v1/tags/:id - rename/recolor tag
+crmRouter.patch(
+  "/tags/:id",
+  requireAuth,
+  requirePermission("collab.tags.manage"),
+  async (request: Request, response: Response) => {
+    const parsed = z
+      .object({
+        name: z.string().trim().min(1).max(60).optional(),
+        color: z.string().trim().max(24).optional(),
+      })
+      .safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({
+        error: { code: "validation_error", message: "Invalid tag update" },
+      });
+      return;
+    }
+    const cleanPatch = Object.fromEntries(
+      Object.entries(parsed.data).filter(([, v]) => v !== undefined),
+    ) as { name?: string; color?: string };
+    const updated = await crmRepository.updateTag(
+      String(request.params.id),
+      cleanPatch,
+    );
+    if (!updated) {
+      response.status(404).json({
+        error: { code: "not_found", message: "Tag not found" },
+      });
+      return;
+    }
+    await crmRepository.addAuditLog(
+      "TG",
+      `Updated tag "${updated.name}"`,
+      `Updated by ${request.auth!.user.email}`,
+      "Tag Updated",
+      { actorId: request.auth!.user.id },
+    );
+    response.json({ item: updated, data: updated });
+  },
+);
+
+// POST /api/v1/tags/merge - merge source tag into target tag
+crmRouter.post(
+  "/tags/merge",
+  requireAuth,
+  requirePermission("collab.tags.manage"),
+  async (request: Request, response: Response) => {
+    const parsed = z
+      .object({
+        sourceId: z.string().min(1),
+        targetId: z.string().min(1),
+      })
+      .safeParse(request.body);
+    if (!parsed.success || parsed.data.sourceId === parsed.data.targetId) {
+      response.status(400).json({
+        error: {
+          code: "validation_error",
+          message: "Distinct sourceId and targetId are required",
+        },
+      });
+      return;
+    }
+    const merged = await crmRepository.mergeTags(
+      parsed.data.sourceId,
+      parsed.data.targetId,
+    );
+    if (!merged) {
+      response.status(404).json({
+        error: { code: "not_found", message: "Source or target tag not found" },
+      });
+      return;
+    }
+    await crmRepository.addAuditLog(
+      "TG",
+      `Merged tag into "${merged.name}"`,
+      `Merged by ${request.auth!.user.email}`,
+      "Tag Merged",
+      { actorId: request.auth!.user.id },
+    );
+    response.json({ item: merged, data: merged });
+  },
+);
+
 // DELETE /api/v1/tags/:id - delete tag
 crmRouter.delete(
   "/tags/:id",
@@ -592,6 +782,64 @@ crmRouter.get(
   async (_request: Request, response: Response) => {
     const items = await crmRepository.listSegments();
     response.json({ items, data: items });
+  },
+);
+
+// POST /api/v1/segments - create saved segment
+crmRouter.post(
+  "/segments",
+  requireAuth,
+  requirePermission("collab.tags.manage"),
+  async (request: Request, response: Response) => {
+    const parsed = createSegmentSchema.safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({
+        error: {
+          code: "validation_error",
+          message: parsed.error.issues[0]?.message ?? "Invalid segment payload",
+        },
+      });
+      return;
+    }
+    const item = await crmRepository.createSegment(parsed.data);
+    await crmRepository.addAuditLog(
+      "SG",
+      `Created segment "${item.name}"`,
+      `Created by ${request.auth!.user.email}`,
+      "Segment Created",
+      { actorId: request.auth!.user.id },
+    );
+    response.status(201).json({ item, data: item });
+  },
+);
+
+// PATCH /api/v1/segments/:id - update saved segment
+crmRouter.patch(
+  "/segments/:id",
+  requireAuth,
+  requirePermission("collab.tags.manage"),
+  async (request: Request, response: Response) => {
+    const parsed = createSegmentSchema.partial().safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({
+        error: { code: "validation_error", message: "Invalid segment update" },
+      });
+      return;
+    }
+    const cleanPatch = Object.fromEntries(
+      Object.entries(parsed.data).filter(([, v]) => v !== undefined),
+    ) as { name?: string; rule?: string };
+    const updated = await crmRepository.updateSegment(
+      String(request.params.id),
+      cleanPatch,
+    );
+    if (!updated) {
+      response.status(404).json({
+        error: { code: "not_found", message: "Segment not found" },
+      });
+      return;
+    }
+    response.json({ item: updated, data: updated });
   },
 );
 

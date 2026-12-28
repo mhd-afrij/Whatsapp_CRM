@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { env } from "../../config/env";
 import { getSupabaseAdminClient, isSupabaseAdminConfigured } from "../../config/supabase";
+import { repositories } from "../../data";
 import { crmRepository } from "../../db/crm.repository";
 import { AppError } from "../auth/errors";
 import { normalizePhoneDigits, phonesMatch } from "./phone";
@@ -123,17 +124,45 @@ export class WhatsAppRepository {
     return configured ? getSupabaseAdminClient() : null;
   }
 
+  async isAdminUser(userId: string): Promise<boolean> {
+    if (!userId) return false;
+    const user = await repositories.users.findById(userId);
+    if (!user) return false;
+    const role = await repositories.roles.findById(user.roleId);
+    return role?.slug === "owner" || role?.slug === "administrator";
+  }
+
+  async isSharedWorkspaceDefault(account: WhatsAppAccountRecord): Promise<boolean> {
+    if (!account.isDefault) return false;
+    return this.isAdminUser(account.userId);
+  }
+
   async listAccounts(userId: string): Promise<WhatsAppAccountRecord[]> {
-    const supabase = this.db();
-    if (supabase) {
-      const { data, error } = await supabase
-        .from("whatsapp_accounts")
-        .select("*")
-        .eq("user_id", userId)
-        .order("created_at", { ascending: true });
-      if (!error && data) return data.map(this.mapAccount);
+    const all = await this.listAllAccounts();
+    const candidateOwnerIds = Array.from(
+      new Set(
+        all
+          .filter((a) => a.isDefault && a.userId !== userId)
+          .map((a) => a.userId),
+      ),
+    );
+    const adminOwnerIds = new Set<string>();
+    if (candidateOwnerIds.length > 0) {
+      const checks = await Promise.all(
+        candidateOwnerIds.map(async (ownerId) => ({
+          ownerId,
+          isAdmin: await this.isAdminUser(ownerId),
+        })),
+      );
+      for (const c of checks) {
+        if (c.isAdmin) adminOwnerIds.add(c.ownerId);
+      }
     }
-    return Array.from(this.memAccounts.values()).filter((a) => a.userId === userId);
+    return all.filter(
+      (account) =>
+        account.userId === userId ||
+        (account.isDefault && adminOwnerIds.has(account.userId)),
+    );
   }
 
   async listAllAccounts(): Promise<WhatsAppAccountRecord[]> {
@@ -198,6 +227,19 @@ export class WhatsAppRepository {
     return accounts.find((a) => a.id === accountId) || null;
   }
 
+  async canManageAccount(
+    accountId: string,
+    userId: string,
+  ): Promise<WhatsAppAccountRecord | null> {
+    const existing = await this.findAccount(accountId, userId);
+    if (!existing) return null;
+    if (existing.userId === userId) return existing;
+    if ((await this.isSharedWorkspaceDefault(existing)) && (await this.isAdminUser(userId))) {
+      return existing;
+    }
+    return null;
+  }
+
   async updateAccount(
     accountId: string,
     userId: string,
@@ -209,7 +251,7 @@ export class WhatsAppRepository {
       lastConnectedAt?: string | null;
     },
   ): Promise<WhatsAppAccountRecord | null> {
-    const existing = await this.findAccount(accountId, userId);
+    const existing = await this.canManageAccount(accountId, userId);
     if (!existing) return null;
     if (updates.name !== undefined) existing.name = updates.name;
     if (updates.isDefault !== undefined) existing.isDefault = updates.isDefault;
@@ -223,7 +265,7 @@ export class WhatsAppRepository {
 
   async deleteAccount(accountId: string, userId?: string): Promise<boolean> {
     if (userId) {
-      const existing = await this.findAccount(accountId, userId);
+      const existing = await this.canManageAccount(accountId, userId);
       if (!existing) return false;
     }
     this.memAccounts.delete(accountId);

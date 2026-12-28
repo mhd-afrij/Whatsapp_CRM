@@ -152,6 +152,10 @@ export function MessageList({ messages }: { messages: InboxMessage[] }) {
                               ? "WhatsApp sticker"
                               : "WhatsApp image"
                           }
+                          width={msg.messageType === "sticker" ? 144 : 240}
+                          height={msg.messageType === "sticker" ? 144 : 240}
+                          loading="lazy"
+                          decoding="async"
                           className={cn(
                             "max-h-60 w-auto rounded-lg object-contain",
                             msg.messageType === "sticker" && "max-h-36",

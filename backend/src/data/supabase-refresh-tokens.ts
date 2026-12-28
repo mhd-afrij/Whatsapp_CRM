@@ -57,6 +57,22 @@ export class SupabaseRefreshTokenRepository implements RefreshTokenRepository {
     return mapRow(data as RefreshTokenRow);
   }
 
+  async listActiveForUser(
+    userId: string,
+    now: Date,
+  ): Promise<RefreshTokenRecord[]> {
+    const sb = getSupabaseAdminClient();
+    const { data, error } = await sb
+      .from("crm_refresh_tokens")
+      .select("*")
+      .eq("user_id", userId)
+      .is("revoked_at", null)
+      .gt("expires_at", now.toISOString())
+      .order("last_used_at", { ascending: false });
+    if (error || !data) return [];
+    return (data as RefreshTokenRow[]).map(mapRow);
+  }
+
   async claimRotation(id: string, newId: string, now: Date): Promise<boolean> {
     const sb = getSupabaseAdminClient();
     const nowIso = now.toISOString();

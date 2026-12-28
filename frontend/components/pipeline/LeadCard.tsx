@@ -80,24 +80,26 @@ export function LeadCard({
       onClick={() => onSelect?.(lead.id)}
       onKeyDown={handleKeyDown}
       className={cn(
-        "group relative select-none rounded-[12px] border border-[#222D38] bg-[#0A0F14] p-3.5 text-left outline-none",
-        "transition-[border-color,box-shadow] duration-150",
-        "hover:border-[#344453] hover:shadow-[0_6px_20px_rgba(0,0,0,0.4)]",
+        "group relative cursor-grab select-none rounded-[12px] border border-[#1C2733] bg-[#0D141B] p-3.5 text-left outline-none",
+        "transition-[border-color,box-shadow,transform] duration-200 ease-out",
+        "hover:-translate-y-px hover:border-[#2E3D4C] hover:bg-[#101922] hover:shadow-[0_10px_24px_rgba(0,0,0,0.45)]",
+        "active:cursor-grabbing",
         "focus-visible:border-[#1FD19A] focus-visible:ring-2 focus-visible:ring-[#1FD19A]/70",
         isHiddenForDrag && "hidden",
         isJustAdded && "animate-in fade-in-0 zoom-in-95 duration-200",
       )}
     >
-      <div className="mb-2 flex items-center justify-between gap-2">
+      <div className="mb-2.5 flex items-center justify-between gap-2">
         <span
           className={cn(
-            "inline-flex items-center rounded-[8px] border px-2 py-0.5 text-[11px] font-medium",
+            "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium",
             PRIORITY_STYLES[lead.priority],
           )}
         >
+          <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
           {lead.priority}
         </span>
-        <span className="truncate rounded-[8px] border border-[#222D38] bg-[#111820] px-2 py-0.5 text-[11px] text-[#93A1B0]">
+        <span className="truncate rounded-full border border-[#1C2733] bg-[#111820] px-2 py-0.5 text-[11px] text-[#93A1B0]">
           {lead.tag}
         </span>
       </div>
@@ -110,11 +112,11 @@ export function LeadCard({
       </h3>
       <p className="mt-1 truncate text-xs text-[#93A1B0]">{lead.company}</p>
 
-      <p className="mt-2.5 text-sm font-semibold text-[#1FD19A] tabular-nums">
+      <p className="mt-3 text-[15px] font-semibold tracking-tight text-[#1FD19A] tabular-nums">
         {formattedValue}
       </p>
 
-      <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#222D38]/80 pt-2.5">
+      <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#1C2733] pt-3">
         <div className="flex min-w-0 items-center gap-2">
           <span
             aria-hidden="true"

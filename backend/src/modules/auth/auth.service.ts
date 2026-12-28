@@ -42,6 +42,15 @@ const SEED_USERS: SeedUser[] = [
     initials: "SJ",
     status: "Active",
   },
+  {
+    id: "00000000-0000-4000-8000-000000000003",
+    email: "admin@synthetix.io",
+    password: "password123",
+    fullName: "MBM Afrij",
+    role: "Owner",
+    initials: "MA",
+    status: "Active",
+  },
 ];
 
 function getSigningSecret(): string {
@@ -177,7 +186,10 @@ export async function authenticateUser(
     }
   }
 
-  // 2. Workspace seeded accounts fallback
+  // 2. Workspace seeded accounts fallback (non-production only)
+  if (env.NODE_ENV === "production") {
+    return null;
+  }
   const found = SEED_USERS.find(
     (u) => u.email.toLowerCase() === normalizedEmail && u.password === password,
   );
@@ -629,11 +641,6 @@ export async function acceptInvitation(
 }
 
 export async function initializeAuth(): Promise<void> {
-  const users = await repositories.users.list();
-  if (users.length > 0) {
-    return;
-  }
-
   const email = env.BOOTSTRAP_OWNER_EMAIL;
   const password = env.BOOTSTRAP_OWNER_PASSWORD;
   if (!email || !password) {
@@ -645,13 +652,19 @@ export async function initializeAuth(): Promise<void> {
     );
   }
 
+  const normalizedEmail = normalizeEmail(email);
+  const existing = await repositories.users.findByEmail(normalizedEmail);
+  if (existing) {
+    return;
+  }
+
   const ownerRole = await repositories.roles.findBySlug("owner");
   if (!ownerRole) {
     throw new Error("Owner role is missing");
   }
 
   await repositories.users.create({
-    email: normalizeEmail(email),
+    email: normalizedEmail,
     name: "Owner",
     passwordHash: await hashPassword(password),
     roleId: ownerRole.id,

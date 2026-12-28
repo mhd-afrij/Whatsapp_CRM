@@ -69,7 +69,7 @@ export function DayChip({
       onDragStart={(e) => onDragStartTask(task.id, e)}
       onDragEnd={onDragEndTask}
       className={cn(
-        "group flex w-full cursor-grab items-center justify-between gap-1.5 rounded-[8px] border border-[#222D38] border-l-[3px] bg-[#0A0F14] px-2 py-1 text-left text-[11px] transition-colors hover:border-[#344453] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A] active:cursor-grabbing",
+        "group flex w-full min-w-0 shrink-0 cursor-grab items-center justify-between gap-1 overflow-hidden rounded-[8px] border border-[#222D38] border-l-[3px] bg-[#0A0F14] px-1.5 py-1 text-left text-[11px] transition-colors hover:border-[#344453] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A] active:cursor-grabbing",
         PRIORITY_BORDER[task.priority],
         task.status === "done" && "opacity-55",
       )}
@@ -90,13 +90,13 @@ export function DayChip({
             {task.title}
           </span>
         </div>
-        <div className="mt-0.5 flex items-center gap-1.5 text-[10px]">
-          <span className="text-[#93A1B0]">{task.priority}</span>
+        <div className="mt-0.5 flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap text-[10px] leading-tight">
+          <span className="truncate text-[#93A1B0]">{task.priority}</span>
           {overdue && (
-            <span className="font-medium text-[#F5A524]">Overdue</span>
+            <span className="shrink-0 font-medium text-[#F5A524]">Overdue</span>
           )}
           {task.status === "done" && (
-            <span className="text-[#1FD19A]">Done</span>
+            <span className="shrink-0 text-[#1FD19A]">Done</span>
           )}
         </div>
       </div>
@@ -105,7 +105,7 @@ export function DayChip({
         <span
           title={assignee.name}
           aria-hidden="true"
-          className="flex size-5 shrink-0 items-center justify-center rounded-full border border-[#344453] bg-[#16202A] text-[9px] font-semibold text-[#EAF0F6]"
+          className="flex size-4 shrink-0 items-center justify-center rounded-full border border-[#344453] bg-[#16202A] text-[8px] font-semibold text-[#EAF0F6]"
         >
           {assignee.initials}
         </span>

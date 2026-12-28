@@ -1039,6 +1039,9 @@ export default function WhatsAppAccountsPage() {
                               <img
                                 src={qrDataUrl}
                                 alt="WhatsApp QR Code"
+                                width={176}
+                                height={176}
+                                decoding="async"
                                 className="w-44 h-44"
                               />
                             </div>

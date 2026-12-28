@@ -7,6 +7,7 @@ import {
   type ColumnsMap,
   type PipelineLead,
 } from "@/lib/pipeline-data";
+import { cn } from "@/lib/utils";
 
 export function SummaryStrip({
   leadsById,
@@ -82,13 +83,23 @@ export function SummaryStrip({
       {tiles.map((tile) => (
         <div
           key={tile.label}
-          className="rounded-[12px] border border-[#222D38] bg-[#111820] px-4 py-3"
+          className="relative overflow-hidden rounded-[14px] border border-[#1C2733] bg-gradient-to-b from-[#141E28] to-[#0F161E] px-4 py-3.5"
         >
-          <p className="text-xs font-medium text-[#93A1B0]">{tile.label}</p>
-          <p className="mt-1 text-xl font-semibold tracking-tight text-[#EAF0F6] tabular-nums">
+          <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#93A1B0]">
+            {tile.label}
+          </p>
+          <p
+            className={cn(
+              "mt-1.5 text-2xl font-semibold tracking-tight tabular-nums",
+              tile.label === "Won" ? "text-[#1FD19A]" : "text-[#EAF0F6]",
+              tile.label === "High priority" &&
+                stats.highPriorityOpen > 0 &&
+                "text-[#FF8A8F]",
+            )}
+          >
             {tile.value}
           </p>
-          <p className="mt-0.5 text-[11px] text-[#93A1B0]">{tile.caption}</p>
+          <p className="mt-1 text-[11px] text-[#93A1B0]">{tile.caption}</p>
         </div>
       ))}
     </section>

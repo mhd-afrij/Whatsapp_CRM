@@ -254,11 +254,12 @@ export function usePipelineStore(options?: {
             method: "PATCH",
             body: JSON.stringify({ stage: STAGE_MAP[toStage].apiStage }),
           });
-        } catch {
+        } catch (err) {
           setColumns(prevColumns);
           scheduleUndoClear(null);
+          const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
           setErrorToast({
-            message: `Failed to move "${lead.title}" to ${stageName}.`,
+            message: `Failed to move "${lead.title}" to ${stageName}.${detail}`,
             retry: () => {
               void commitMoveRef.current(leadId, toStage, toIndex, recordUndo);
             },

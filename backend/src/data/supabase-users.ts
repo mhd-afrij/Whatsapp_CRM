@@ -116,7 +116,33 @@ export class SupabaseUserRepository implements UserRepository {
       throw new Error(`Supabase crm_users.list failed: ${error.message}`);
     }
     const rows = (data ?? []) as CrmUserRow[];
-    return Promise.all(rows.map((row) => this.toUserRecord(row)));
+    if (rows.length === 0) return [];
+
+    // Eager-load all roles once instead of querying per user row
+    const allRoles = await this.roles.list();
+    const roleBySlug = new Map(allRoles.map((r) => [r.slug, r]));
+    const fallbackRole = roleBySlug.get("agent");
+
+    return rows.map((row) => {
+      const slug = normalizeRoleSlug(row.role);
+      const role = roleBySlug.get(slug) ?? fallbackRole;
+      if (!role) {
+        throw new Error(`System role '${slug}' is missing`);
+      }
+      const createdAt = new Date(row.created_at);
+      const status: UserStatus =
+        row.status.trim().toLowerCase() === "active" ? "active" : "suspended";
+      return {
+        id: row.id,
+        email: row.email.trim().toLowerCase(),
+        name: row.full_name,
+        passwordHash: row.password_hash || null,
+        roleId: role.id,
+        status,
+        createdAt,
+        updatedAt: createdAt,
+      };
+    });
   }
 
   async create(input: {

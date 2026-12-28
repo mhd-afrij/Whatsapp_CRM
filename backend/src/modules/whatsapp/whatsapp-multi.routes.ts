@@ -778,12 +778,14 @@ whatsappMultiRouter.get(
   requirePermission("crm.contact.view"),
   async (request: Request, response: Response) => {
     const contactId = String(request.params.contactId);
-    const accounts = await whatsappManager.listAccountsForUser(getUserId(request));
-    const history = [];
-    for (const acc of accounts) {
-      const msgs = await whatsappManager.listMessages(acc.id, getUserId(request));
-      history.push(...msgs.filter((m) => m.contactId === contactId));
-    }
+    const userId = getUserId(request);
+    const accounts = await whatsappManager.listAccountsForUser(userId);
+    const perAccountMessages = await Promise.all(
+      accounts.map((acc) => whatsappManager.listMessages(acc.id, userId)),
+    );
+    const history = perAccountMessages
+      .flat()
+      .filter((m) => m.contactId === contactId);
     response.json({ data: history });
   },
 );

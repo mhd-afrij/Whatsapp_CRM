@@ -48,31 +48,41 @@ export function DaySummary({
   return (
     <aside
       aria-label="Selected day tasks"
-      className="flex w-full shrink-0 flex-col rounded-[12px] border border-[#222D38] bg-[#111820] p-4 lg:w-[320px]"
+      className="flex min-h-0 w-full shrink-0 flex-col rounded-[14px] border border-[#1C2733] bg-[#0D141B] p-4 lg:w-[320px] xl:w-[340px]"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-[#222D38] pb-3">
+      <div className="flex items-center justify-between gap-2 border-b border-[#1C2733] pb-3">
         <div>
           <h2 className="text-sm font-semibold text-[#EAF0F6]">
             {formatDayHeading(selectedDate)}
           </h2>
           <p className="text-xs text-[#93A1B0] tabular-nums">
-            {dayTasks.length} {dayTasks.length === 1 ? "task" : "tasks"}
+            {dayTasks.length} {dayTasks.length === 1 ? "task" : "tasks"} scheduled
           </p>
         </div>
         <button
           type="button"
           onClick={() => onNewTaskForDay(selectedDate)}
-          className="inline-flex items-center gap-1 rounded-[8px] border border-[#344453] bg-[#0A0F14] px-2.5 py-1 text-xs font-medium text-[#EAF0F6] hover:border-[#1FD19A]/60 hover:text-[#1FD19A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
+          className="inline-flex items-center gap-1 rounded-[8px] border border-[#243140] bg-[#0A1016] px-2.5 py-1.5 text-xs font-medium text-[#EAF0F6] hover:border-[#1FD19A]/60 hover:text-[#1FD19A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
         >
           <Plus className="size-3.5" />
           New task
         </button>
       </div>
 
-      <div className="mt-3 flex-1 space-y-2 overflow-y-auto">
+      <div className="mt-3 flex-1 space-y-2 overflow-y-auto [scrollbar-color:#223040_transparent] [scrollbar-width:thin]">
         {dayTasks.length === 0 ? (
-          <div className="rounded-[10px] border border-dashed border-[#222D38] px-3 py-6 text-center text-xs text-[#93A1B0]">
-            No tasks scheduled for this day.
+          <div className="flex flex-col items-center gap-2.5 rounded-[12px] border border-dashed border-[#243140] px-4 py-8 text-center">
+            <p className="text-xs text-[#93A1B0]">
+              No tasks scheduled for this day.
+            </p>
+            <button
+              type="button"
+              onClick={() => onNewTaskForDay(selectedDate)}
+              className="inline-flex items-center gap-1 rounded-[8px] bg-[#1FD19A]/15 px-3 py-1.5 text-xs font-medium text-[#1FD19A] hover:bg-[#1FD19A]/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1FD19A]"
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+              Add New Task
+            </button>
           </div>
         ) : (
           dayTasks.map((t) => {
@@ -81,7 +91,7 @@ export function DaySummary({
             return (
               <div
                 key={t.id}
-                className="flex items-start gap-2.5 rounded-[10px] border border-[#222D38] bg-[#0A0F14] p-2.5"
+                className="flex items-start gap-2.5 rounded-[10px] border border-[#1C2733] bg-[#0A1016] p-2.5 transition-colors hover:border-[#2E3D4C]"
               >
                 <input
                   type="checkbox"
@@ -103,16 +113,33 @@ export function DaySummary({
                   </button>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[#93A1B0]">
                     {t.dueTime && (
-                      <span className="tabular-nums">
+                      <span className="tabular-nums text-[#C9D3DE]">
                         {formatTimeLabel(t.dueTime)}
                       </span>
                     )}
-                    <span>{t.priority}</span>
+                    <span
+                      className={cn(
+                        "rounded-full border px-1.5 py-0.5 text-[10px] font-medium",
+                        t.priority === "High"
+                          ? "border-[#FF8A8F]/40 bg-[#FF8A8F]/10 text-[#FF8A8F]"
+                          : t.priority === "Medium"
+                            ? "border-[#F5A524]/40 bg-[#F5A524]/10 text-[#F5A524]"
+                            : "border-[#243140] bg-[#0D141B] text-[#93A1B0]",
+                      )}
+                    >
+                      {t.priority}
+                    </span>
                     {overdue && (
                       <span className="font-medium text-[#F5A524]">Overdue</span>
                     )}
                     {assignee && <span>· {assignee.name}</span>}
                   </div>
+                  {t.linked && !t.linked.deleted && (
+                    <p className="mt-1 truncate text-[11px] text-[#6F7F90]">
+                      Linked {t.linked.type}:{" "}
+                      <span className="text-[#93A1B0]">{t.linked.name}</span>
+                    </p>
+                  )}
                 </div>
               </div>
             );

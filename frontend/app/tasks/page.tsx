@@ -8,12 +8,17 @@ import type { WorkspaceTask } from "@/lib/tasks-data";
 import {
   addDays,
   addMonths,
+  formatDayHeading,
   formatRangeLabel,
+  formatTimeLabel,
+  isTaskOverdue,
 } from "@/lib/tasks-utils";
+import type { AppNotification } from "@/components/crm/NotificationsBell";
 import { FilterBar } from "@/components/tasks/FilterBar";
 import { QuickAdd } from "@/components/tasks/QuickAdd";
 import { CalendarView } from "@/components/tasks/CalendarView";
 import { ListView } from "@/components/tasks/ListView";
+import { ProductivityStrip } from "@/components/tasks/ProductivityStrip";
 import {
   DaySummary,
   TaskDetailSheet,
@@ -102,6 +107,37 @@ export default function TasksPage() {
     store.weekStartsOn,
   );
 
+  // Open tasks that are overdue or due today, shown in the bell's panel.
+  // Built from the full task list so they stay visible whatever the filters are.
+  const notifications = React.useMemo<AppNotification[]>(
+    () =>
+      store.tasks
+        .filter(
+          (t) =>
+            t.status === "open" &&
+            Boolean(t.dueDate) &&
+            t.dueDate <= store.todayKey,
+        )
+        .sort(
+          (a, b) =>
+            a.dueDate.localeCompare(b.dueDate) ||
+            a.dueTime.localeCompare(b.dueTime),
+        )
+        .slice(0, 8)
+        .map((t) => {
+          const overdue = isTaskOverdue(t, store.todayKey);
+          const when = t.dueTime ? ` at ${formatTimeLabel(t.dueTime)}` : "";
+          return {
+            id: t.id,
+            title: t.title,
+            detail: `${overdue ? "Overdue" : "Due today"} · ${formatDayHeading(t.dueDate)}${when}`,
+            tone: overdue ? "danger" : "warning",
+            onSelect: () => setDetailTaskId(t.id),
+          };
+        }),
+    [store.tasks, store.todayKey],
+  );
+
   return (
     <AppShell
       searchPlaceholder="Search tasks or linked records..."
@@ -109,14 +145,19 @@ export default function TasksPage() {
       onSearchChange={(val) =>
         store.setFilters({ ...store.filters, search: val })
       }
+      notifications={notifications}
+      fullBleed
     >
-      <div className="flex h-full min-h-0 flex-col gap-3 bg-[#0A0F14] text-[#EAF0F6]">
-        <header className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden bg-[#0A0F14] p-4 text-[#EAF0F6] sm:p-5">
+        <header className="flex shrink-0 flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-[#EAF0F6]">
+            <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#1FD19A]">
+              Follow-ups
+            </p>
+            <h1 className="text-2xl font-semibold tracking-tight text-[#EAF0F6]">
               Tasks & Calendar
             </h1>
-            <p className="mt-0.5 text-xs text-[#93A1B0]">
+            <p className="mt-1 max-w-xl text-[13px] leading-5 text-[#93A1B0]">
               Track due, overdue, and upcoming follow-ups across contacts and
               leads.
             </p>
@@ -287,6 +328,8 @@ export default function TasksPage() {
             </div>
           )}
         </div>
+
+        <ProductivityStrip tasks={store.tasks} todayKey={store.todayKey} />
 
         <TaskFormSheet
           key={`${editingTask?.id ?? "new"}-${prefillDate}-${prefillTime}-${formOpen ? "open" : "closed"}`}

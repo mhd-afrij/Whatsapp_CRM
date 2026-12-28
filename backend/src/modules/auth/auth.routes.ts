@@ -5,6 +5,7 @@ import { env } from "../../config/env";
 import { repositories } from "../../data";
 import { crmRepository } from "../../db/crm.repository";
 import { CSRF_COOKIE_NAME, generateCsrfToken } from "../../middleware/csrf";
+import { inviteRateLimiter, loginRateLimiter } from "../../middleware/rate-limit";
 import {
   acceptInvitation,
   authenticateUser,
@@ -19,19 +20,25 @@ import {
 } from "./auth.service";
 import { requireAuth, requirePermission } from "./auth.middleware";
 import { AppError } from "./errors";
-import { PERMISSIONS } from "./permissions";
+import { PERMISSION_MATRIX, PERMISSIONS } from "./permissions";
 import { verifyAccessToken } from "./tokens";
 import {
   createRole,
+  deleteRole,
+  duplicateRole,
   listRoles,
   updateRole,
 } from "../roles/roles.service";
 import {
   adminInitiatePasswordReset,
   createEmployeeAccount,
+  deleteUser,
   inviteUser,
   inviteUsersFromCsv,
+  listPendingInvitations,
   listUsers,
+  resendInvitation,
+  revokeInvitation,
   setUserStatus,
   updateUser,
 } from "../users/users.service";
@@ -147,7 +154,7 @@ authRouter.post("/signup", (_request: Request, response: Response) => {
   response.status(404).json({ error: "Public registration is disabled" });
 });
 
-authRouter.post("/login", async (request: Request, response: Response) => {
+authRouter.post("/login", loginRateLimiter, async (request: Request, response: Response) => {
   const parsed = loginRequestSchema.safeParse(request.body);
   if (!parsed.success) {
     response.status(400).json({ error: "Invalid email or password format" });
@@ -339,6 +346,7 @@ authRouter.get(
 
 authRouter.post(
   "/users",
+  inviteRateLimiter,
   requireAuth,
   requirePermission("users.invite"),
   async (request: Request, response: Response) => {
@@ -476,6 +484,70 @@ authRouter.post(
   },
 );
 
+authRouter.delete(
+  "/users/:id",
+  requireAuth,
+  requirePermission("users.delete"),
+  async (request: Request, response: Response) => {
+    const targetId = String(request.params.id);
+    await deleteUser(request.auth!.user.id, targetId);
+    await crmRepository.addAuditLog(
+      "AD",
+      `Removed user (${targetId})`,
+      `Removed by ${request.auth!.user.email}`,
+      "User Removed",
+    );
+    response.status(200).json({ deleted: true });
+  },
+);
+
+authRouter.get(
+  "/invitations",
+  requireAuth,
+  requirePermission("users.read"),
+  async (_request: Request, response: Response) => {
+    const invitations = await listPendingInvitations();
+    response.status(200).json({ data: invitations });
+  },
+);
+
+authRouter.post(
+  "/invitations/:id/resend",
+  inviteRateLimiter,
+  requireAuth,
+  requirePermission("users.invite"),
+  async (request: Request, response: Response) => {
+    const invitation = await resendInvitation(
+      request.auth!.user.id,
+      request.auth!.permissions,
+      String(request.params.id),
+    );
+    await crmRepository.addAuditLog(
+      "AD",
+      `Resent invitation (${invitation.email})`,
+      `Resent by ${request.auth!.user.email}`,
+      "User Invited",
+    );
+    response.status(200).json({ data: invitation });
+  },
+);
+
+authRouter.delete(
+  "/invitations/:id",
+  requireAuth,
+  requirePermission("users.invite"),
+  async (request: Request, response: Response) => {
+    await revokeInvitation(String(request.params.id));
+    await crmRepository.addAuditLog(
+      "AD",
+      `Revoked invitation (${String(request.params.id)})`,
+      `Revoked by ${request.auth!.user.email}`,
+      "User Invite Revoked",
+    );
+    response.status(200).json({ revoked: true });
+  },
+);
+
 authRouter.post(
   "/users/bulk-invite",
   requireAuth,
@@ -549,21 +621,41 @@ authRouter.patch(
   },
 );
 
+authRouter.post(
+  "/roles/:id/duplicate",
+  requireAuth,
+  requirePermission("roles.manage"),
+  async (request: Request, response: Response) => {
+    const { name } = (request.body || {}) as { name?: string };
+    const role = await duplicateRole(
+      request.auth!.permissions,
+      String(request.params.id),
+      name,
+    );
+    await crmRepository.addAuditLog(
+      "AD",
+      `Duplicated role (${role.name})`,
+      `Duplicated by ${request.auth!.user.email}`,
+      "Role Created",
+    );
+    response.status(201).json({ data: role });
+  },
+);
+
 authRouter.delete(
   "/roles/:id",
   requireAuth,
   requirePermission("roles.manage"),
   async (request: Request, response: Response) => {
-    const role = await repositories.roles.findById(String(request.params.id));
-    if (!role) {
-      response.status(404).json({ error: "Role not found" });
-      return;
-    }
-    if (role.isSystem) {
-      response.status(403).json({ error: "System roles cannot be deleted" });
-      return;
-    }
-    response.status(501).json({ error: "Role deletion is not enabled" });
+    const roleId = String(request.params.id);
+    await deleteRole(roleId);
+    await crmRepository.addAuditLog(
+      "AD",
+      `Deleted custom role (${roleId})`,
+      `Deleted by ${request.auth!.user.email}`,
+      "Role Deleted",
+    );
+    response.status(200).json({ deleted: true });
   },
 );
 
@@ -572,6 +664,83 @@ authRouter.get(
   requireAuth,
   requirePermission("roles.read"),
   (_request: Request, response: Response) => {
-    response.status(200).json({ data: [...PERMISSIONS] });
+    response.status(200).json({
+      data: [...PERMISSIONS],
+      matrix: PERMISSION_MATRIX,
+    });
+  },
+);
+
+authRouter.get(
+  "/sessions",
+  requireAuth,
+  async (request: Request, response: Response) => {
+    const auth = request.auth!;
+    const active = await repositories.refreshTokens.listActiveForUser(
+      auth.user.id,
+      new Date(),
+    );
+    const sessions = active.map((token) => ({
+      id: token.id,
+      familyId: token.familyId,
+      createdAt: token.createdAt.toISOString(),
+      lastUsedAt: token.lastUsedAt.toISOString(),
+      expiresAt: token.expiresAt.toISOString(),
+      isCurrent: auth.familyId ? token.familyId === auth.familyId : false,
+    }));
+    response.status(200).json({ data: sessions });
+  },
+);
+
+authRouter.delete(
+  "/sessions/:id",
+  requireAuth,
+  async (request: Request, response: Response) => {
+    const auth = request.auth!;
+    const sessionId = String(request.params.id);
+    const active = await repositories.refreshTokens.listActiveForUser(
+      auth.user.id,
+      new Date(),
+    );
+    const target = active.find((t) => t.id === sessionId);
+    if (!target) {
+      response.status(404).json({ error: "Session not found" });
+      return;
+    }
+    await repositories.refreshTokens.revokeById(target.id, new Date());
+    await crmRepository.addAuditLog(
+      "SE",
+      "Signed out session",
+      `Session ${target.id.slice(0, 8)} revoked by ${auth.user.email}`,
+      "Security",
+    );
+    response.status(200).json({ revoked: true });
+  },
+);
+
+authRouter.post(
+  "/sessions/revoke-others",
+  requireAuth,
+  async (request: Request, response: Response) => {
+    const auth = request.auth!;
+    const now = new Date();
+    const active = await repositories.refreshTokens.listActiveForUser(
+      auth.user.id,
+      now,
+    );
+    let revokedCount = 0;
+    for (const token of active) {
+      if (!auth.familyId || token.familyId !== auth.familyId) {
+        await repositories.refreshTokens.revokeById(token.id, now);
+        revokedCount += 1;
+      }
+    }
+    await crmRepository.addAuditLog(
+      "SE",
+      "Signed out all other sessions",
+      `${revokedCount} session(s) revoked by ${auth.user.email}`,
+      "Security",
+    );
+    response.status(200).json({ revokedCount });
   },
 );
