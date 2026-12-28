@@ -76,16 +76,16 @@ function Sparkline({
   gradientId: string;
 }) {
   const { linePath, areaPath } = React.useMemo(
-    () => buildSmoothSparklinePaths(values),
+    () => buildSmoothSparklinePaths(values, 240, 32),
     [values],
   );
 
   return (
     <svg
-      viewBox="0 0 240 46"
+      viewBox="0 0 240 32"
       preserveAspectRatio="none"
       aria-hidden="true"
-      className="h-11 w-full overflow-visible"
+      className="h-7 w-full overflow-visible"
     >
       <defs>
         <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
@@ -272,7 +272,7 @@ export function DashboardKpiGrid({
   ];
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {cards.map((card) => {
         const Icon = card.icon;
         return (
@@ -280,38 +280,38 @@ export function DashboardKpiGrid({
             key={card.id}
             href={card.href}
             className={cn(
-              "group relative flex flex-col justify-between overflow-hidden rounded-2xl border transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06D6B0]",
+              "group relative flex flex-col justify-between overflow-hidden rounded-xl border transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06D6B0]",
               card.borderClass,
               card.bgGlow,
             )}
           >
-            <div className="p-4 pb-2">
-              <div className="flex items-start justify-between gap-3">
+            <div className="p-3 pb-0">
+              <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-xs font-medium text-[#94A3B8]">
+                  <p className="text-[11px] font-medium text-[#94A3B8]">
                     {card.title}
                   </p>
                   <p
                     className={cn(
-                      "mt-1 text-2xl font-semibold tracking-tight text-[#F1F5F9] tabular-nums",
+                      "mt-0.5 text-xl font-semibold tracking-tight text-[#F1F5F9] tabular-nums",
                       loading && !kpis && "animate-pulse opacity-60",
                     )}
                   >
                     {card.value}
                   </p>
-                  <p className="mt-0.5 truncate text-[11px] text-[#94A3B8]">
+                  <p className="mt-0.5 truncate text-[10px] text-[#94A3B8]">
                     {card.sublabel}
                   </p>
                 </div>
                 <span
-                  className="shrink-0 rounded-xl border border-white/[0.08] bg-[#0B1222]/80 p-2 text-[#94A3B8] transition-colors group-hover:text-[#F1F5F9]"
+                  className="shrink-0 rounded-lg border border-white/[0.08] bg-[#0B1222]/80 p-1.5 text-[#94A3B8] transition-colors group-hover:text-[#F1F5F9]"
                   style={{ color: card.sparkColor }}
                 >
-                  <Icon className="h-4 w-4" />
+                  <Icon className="h-3.5 w-3.5" />
                 </span>
               </div>
 
-              <div className="mt-3 grid grid-cols-3 gap-2 border-t border-white/[0.07] pt-2.5">
+              <div className="mt-2 grid grid-cols-3 gap-1.5 border-t border-white/[0.07] pt-1.5">
                 {card.rows.map((r) => (
                   <div key={r.label} className="min-w-0">
                     <p className="truncate text-[10px] text-[#94A3B8]">
@@ -319,7 +319,7 @@ export function DashboardKpiGrid({
                     </p>
                     <p
                       className={cn(
-                        "mt-0.5 truncate text-xs font-semibold tabular-nums",
+                        "truncate text-[11px] font-semibold tabular-nums",
                         r.danger ? "text-[#F43F5E]" : "text-[#F1F5F9]",
                       )}
                     >
@@ -330,7 +330,7 @@ export function DashboardKpiGrid({
               </div>
             </div>
 
-            <div className="mt-1 px-1 pb-1">
+            <div className="mt-0.5 px-0.5 pb-0.5">
               <Sparkline
                 values={card.series}
                 color={card.sparkColor}
