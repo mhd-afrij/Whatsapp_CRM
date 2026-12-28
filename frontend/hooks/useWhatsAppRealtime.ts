@@ -52,6 +52,43 @@ export interface WhatsAppRealtimeHandlers {
   onAccountsChanged?: () => void;
 }
 
+type WhatsAppRealtimePayload<T extends keyof WhatsAppRealtimeHandlers> =
+  NonNullable<WhatsAppRealtimeHandlers[T]> extends (
+    payload: infer Payload,
+  ) => void
+    ? Payload
+    : never;
+
+type WhatsAppRealtimeBinding =
+  | ["connect", () => void]
+  | ["disconnect", () => void]
+  | [
+      "whatsapp:connection:status",
+      NonNullable<WhatsAppRealtimeHandlers["onStatus"]>,
+    ]
+  | ["whatsapp:connection:qr", NonNullable<WhatsAppRealtimeHandlers["onQr"]>]
+  | [
+      "whatsapp:connection:error",
+      NonNullable<WhatsAppRealtimeHandlers["onError"]>,
+    ]
+  | [
+      "whatsapp:message:received" | "whatsapp:message:sent",
+      NonNullable<WhatsAppRealtimeHandlers["onMessage"]>,
+    ]
+  | [
+      "whatsapp:message:updated",
+      NonNullable<WhatsAppRealtimeHandlers["onMessageUpdated"]>,
+    ]
+  | ["whatsapp:chat:updated", NonNullable<WhatsAppRealtimeHandlers["onChat"]>]
+  | [
+      "whatsapp:account:deleted",
+      NonNullable<WhatsAppRealtimeHandlers["onAccountDeleted"]>,
+    ]
+  | [
+      "whatsapp:account:created" | "whatsapp:account:updated",
+      () => void,
+    ];
+
 /**
  * Subscribes to the authenticated WhatsApp room. Listeners are removed on
  * unmount and whenever the socket instance changes.
@@ -69,40 +106,48 @@ export function useWhatsAppRealtime(
     const socket = getWhatsAppSocket();
     if (!socket) return;
 
-    const bindings: Array<[string, (...args: unknown[]) => void]> = [
+    const bindings: WhatsAppRealtimeBinding[] = [
       ["connect", () => setIsConnected(true)],
       ["disconnect", () => setIsConnected(false)],
       [
         "whatsapp:connection:status",
-        (payload) => handlersRef.current.onStatus?.(payload),
+        (payload: WhatsAppRealtimePayload<"onStatus">) =>
+          handlersRef.current.onStatus?.(payload),
       ],
       [
         "whatsapp:connection:qr",
-        (payload) => handlersRef.current.onQr?.(payload),
+        (payload: WhatsAppRealtimePayload<"onQr">) =>
+          handlersRef.current.onQr?.(payload),
       ],
       [
         "whatsapp:connection:error",
-        (payload) => handlersRef.current.onError?.(payload),
+        (payload: WhatsAppRealtimePayload<"onError">) =>
+          handlersRef.current.onError?.(payload),
       ],
       [
         "whatsapp:message:received",
-        (payload) => handlersRef.current.onMessage?.(payload),
+        (payload: WhatsAppRealtimePayload<"onMessage">) =>
+          handlersRef.current.onMessage?.(payload),
       ],
       [
         "whatsapp:message:sent",
-        (payload) => handlersRef.current.onMessage?.(payload),
+        (payload: WhatsAppRealtimePayload<"onMessage">) =>
+          handlersRef.current.onMessage?.(payload),
       ],
       [
         "whatsapp:message:updated",
-        (payload) => handlersRef.current.onMessageUpdated?.(payload),
+        (payload: WhatsAppRealtimePayload<"onMessageUpdated">) =>
+          handlersRef.current.onMessageUpdated?.(payload),
       ],
       [
         "whatsapp:chat:updated",
-        (payload) => handlersRef.current.onChat?.(payload),
+        (payload: WhatsAppRealtimePayload<"onChat">) =>
+          handlersRef.current.onChat?.(payload),
       ],
       [
         "whatsapp:account:deleted",
-        (payload) => handlersRef.current.onAccountDeleted?.(payload),
+        (payload: WhatsAppRealtimePayload<"onAccountDeleted">) =>
+          handlersRef.current.onAccountDeleted?.(payload),
       ],
       [
         "whatsapp:account:created",
